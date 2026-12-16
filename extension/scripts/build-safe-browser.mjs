@@ -63,6 +63,11 @@ try {
     errorOnExist: true,
     force: false,
   });
+  await cp(path.join(extensionRoot, "assets"), path.join(output, "assets"), {
+    recursive: true,
+    errorOnExist: true,
+    force: false,
+  });
   console.log(`Created isolated ${browser} build at ${output}`);
 } finally {
   await rm(staging, { recursive: true, force: true });

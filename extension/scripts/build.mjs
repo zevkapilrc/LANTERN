@@ -18,5 +18,6 @@ for (const browser of ["chrome", "edge"]) {
   for (const file of sharedFiles) {
     await cp(path.join(extensionRoot, file), path.join(output, file));
   }
+  await cp(path.join(extensionRoot, "assets"), path.join(output, "assets"), { recursive: true });
   await cp(path.join(extensionRoot, "dist"), path.join(output, "dist"), { recursive: true });
 }

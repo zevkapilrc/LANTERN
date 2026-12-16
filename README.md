@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="extension/assets/lantern-logo-512.png" alt="LANTERN" width="160" height="160">
+</p>
+
 # LANTERN
 
 LANTERN (Language-Agnostic Reliability Testing & Evaluation for Neural Systems) is a

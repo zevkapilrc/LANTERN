@@ -88,6 +88,13 @@ main { padding: 18px; }
 .topbar { margin-bottom: 16px; }
 h1, h2, p { margin: 0; }
 h1 { display: flex; align-items: center; gap: 9px; font-size: 21px; letter-spacing: .07em; }
+.brand-logo {
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+  object-fit: cover;
+  flex: 0 0 34px;
+}
 h2 { font-size: 15px; font-weight: 650; }
 .mark { width: 10px; height: 10px; border-radius: 2px; background: var(--accent); }
 .eyebrow { margin-bottom: 5px; color: var(--eyebrow); font-size: 9px; font-weight: 700; letter-spacing: .14em; }
