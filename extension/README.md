@@ -1,5 +1,7 @@
 # LANTERN for Microsoft Edge
 
+![LANTERN logo](assets/lantern-logo.png)
+
 LANTERN is a Manifest V3 extension for reviewing AI responses, capturing user-selected
 page context, saving conversations, and optionally generating AI replies through the
 configured LANTERN backend. It has no login, signup, OAuth, identity provider, or user
