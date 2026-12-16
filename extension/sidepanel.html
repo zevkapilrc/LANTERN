@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>LANTERN Workspace</title>
+    <link rel="stylesheet" href="popup.css">
+    <link rel="stylesheet" href="sidepanel.css">
+  </head>
+  <body>
+    <main>
+      <header class="workspace-header">
+        <div>
+          <p class="eyebrow">LOCAL RELIABILITY WORKSPACE</p>
+          <h1><span class="mark" aria-hidden="true"></span>LANTERN</h1>
+        </div>
+        <span id="connection-status" class="status" role="status">Not checked</span>
+      </header>
+
+      <section class="workspace-notice panel" aria-labelledby="workspace-title">
+        <p class="eyebrow">EVALUATION WORKSPACE</p>
+        <h2 id="workspace-title">Evaluate a recorded AI response</h2>
+        <p>
+          Capture and review context before sharing it. Assistant generation uses the
+          configured server provider; live web search is not available.
+        </p>
+        <div class="unavailable-actions" aria-label="Current capabilities">
+          <span>AI replies when configured</span>
+          <span>Manual multi-tab context</span>
+          <span>Live web search unavailable</span>
+          <span>Library unavailable</span>
+          <span>Studio unavailable</span>
+        </div>
+      </section>
+
+      <section class="conversations panel" aria-labelledby="conversations-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">PROJECT CONVERSATIONS</p>
+            <h2 id="conversations-title">Conversation history</h2>
+          </div>
+          <div class="conversation-actions">
+            <button id="auth-sign-in" class="secondary" type="button">Sign in</button>
+            <button id="auth-sign-out" class="quiet" type="button" hidden>Sign out</button>
+            <button id="new-conversation" class="secondary" type="button" disabled>New</button>
+            <button id="refresh-conversations" class="quiet" type="button" disabled>Refresh</button>
+          </div>
+        </div>
+        <p id="auth-status" class="site-status" role="status" aria-live="polite">
+          Sign in to load your private conversations.
+        </p>
+        <p id="conversation-status" class="site-status" role="status" aria-live="polite">
+          Configure the project backend to load conversations.
+        </p>
+        <ul id="conversation-list" class="conversation-list" aria-label="Saved conversations"></ul>
+        <div class="active-conversation">
+          <h3 id="active-conversation-title">No conversation selected</h3>
+          <div id="conversation-messages" class="conversation-messages" role="log" aria-live="polite"></div>
+          <button id="load-earlier-messages" class="quiet full" type="button" hidden>Load earlier messages</button>
+        </div>
+        <p id="assistant-status" class="site-status" role="status" aria-live="polite">
+          Sign in and select a project to check AI provider availability.
+        </p>
+        <label for="assistant-task-type">Response mode</label>
+        <select id="assistant-task-type" disabled>
+          <option value="general">General</option>
+          <option value="page_understanding">Answer about these sources</option>
+          <option value="summarization">Summarize these sources</option>
+          <option value="research_synthesis">Compare and synthesize sources</option>
+        </select>
+        <label for="message-input">Message</label>
+        <textarea id="message-input" rows="3" maxlength="20000" placeholder="Ask or save a message in this conversation" disabled></textarea>
+        <label class="consent">
+          <input id="share-context" type="checkbox" disabled>
+          <span>Include captured sources and notes in this message or AI request.</span>
+        </label>
+        <div class="button-row">
+          <button id="generate-response" class="primary" type="button" disabled>Ask LANTERN</button>
+          <button id="cancel-generation" class="quiet" type="button" disabled>Cancel</button>
+          <button id="save-message" class="primary" type="button" disabled>Save message</button>
+          <button id="delete-conversation" class="quiet" type="button" disabled>Delete conversation</button>
+        </div>
+        <p class="disclaimer">
+          AI requests are sent to the server-configured provider. Captured page context
+          is included only when you check the context-sharing option; shared excerpts
+          are retained in conversation history. Source citations are not independently
+          verified, and streaming is unavailable.
+        </p>
+      </section>
+
+      <details class="settings panel">
+        <summary>Backend and project settings</summary>
+        <label for="api-url">API base URL</label>
+        <input id="api-url" type="url" autocomplete="url" spellcheck="false">
+        <label for="project-id">Project ID</label>
+        <input id="project-id" type="text" autocomplete="off" spellcheck="false">
+        <label for="api-key">Project API key <span class="muted">(session only)</span></label>
+        <input id="api-key" type="password" autocomplete="off" spellcheck="false">
+        <div class="two-columns">
+          <div>
+            <label for="model-name">Model label</label>
+            <input id="model-name" type="text" maxlength="160">
+          </div>
+          <div>
+            <label for="model-version">Model version</label>
+            <input id="model-version" type="text" maxlength="80">
+          </div>
+        </div>
+        <div class="button-row">
+          <button id="connect" class="secondary" type="button">Save &amp; check</button>
+          <button id="clear-key" class="quiet" type="button">Remove key</button>
+        </div>
+      </details>
+
+      <section class="capture panel" aria-labelledby="capture-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">USER-APPROVED PAGE CONTEXT</p>
+            <h2 id="capture-title">Current webpage</h2>
+          </div>
+          <button id="capture-page" class="secondary" type="button">Capture page</button>
+        </div>
+        <p id="page-status" class="site-status" role="status">
+          Page content is not read unless you press Capture page.
+        </p>
+        <details class="tab-context">
+          <summary>Collect selected tabs</summary>
+          <p class="disclaimer">
+            Tab titles and addresses are listed only after you grant tabs access.
+            Page content is read only from checked tabs after origin access is granted.
+          </p>
+          <div class="button-row">
+            <button id="list-tabs" class="secondary" type="button">List open tabs</button>
+            <button id="capture-tabs" class="secondary" type="button" disabled>
+              Capture checked tabs
+            </button>
+          </div>
+          <p id="tab-status" class="site-status" role="status" aria-live="polite">
+            No tabs have been listed.
+          </p>
+          <ul id="tab-list" class="tab-list" aria-label="Open web tabs"></ul>
+        </details>
+        <label for="input-text">Question / input</label>
+        <textarea id="input-text" rows="3" maxlength="100000" placeholder="Enter the prompt"></textarea>
+        <label for="output-text">AI response</label>
+        <textarea id="output-text" rows="4" maxlength="100000" placeholder="Select response text on the page or enter it"></textarea>
+        <details>
+          <summary>Review captured context and metadata</summary>
+          <p id="context-source-status" class="site-status" role="status" aria-live="polite">
+            No captured page sources.
+          </p>
+          <ul id="context-sources" class="context-sources" aria-label="Captured page sources"></ul>
+          <div class="context-heading">
+            <label for="context-text">Additional context or notes (editable)</label>
+            <button id="clear-context" class="quiet" type="button">Clear context</button>
+          </div>
+          <textarea id="context-text" rows="7" maxlength="10000"></textarea>
+        </details>
+        <div class="preview">
+          <strong>Submission preview</strong>
+          <p id="preview-text">Nothing will be sent until you review and confirm.</p>
+          <p class="disclaimer">
+            Captured page text is sent as context only after confirmation. Source URLs
+            omit queries and fragments. Context is transient until you explicitly submit it.
+          </p>
+        </div>
+        <label class="consent">
+          <input id="confirm-submit" type="checkbox">
+          <span>I reviewed these fields and approve sending them to my configured backend.</span>
+        </label>
+        <button id="submit" class="primary full" type="button" disabled>
+          Evaluate approved content
+        </button>
+        <p id="submission-status" class="message" role="status" aria-live="polite"></p>
+      </section>
+
+      <section class="result panel" aria-labelledby="result-title" hidden>
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">PERSISTED RESULT</p>
+            <h2 id="result-title">Evaluation</h2>
+          </div>
+          <span id="run-status" class="status"></span>
+        </div>
+        <p id="run-id" class="mono"></p>
+        <ul id="scorer-results" class="score-list"></ul>
+        <p class="disclaimer">
+          Component scores are local heuristics, not truth verification or a combined
+          reliability percentage. Evidence verification is not available.
+        </p>
+      </section>
+
+      <section class="history panel" aria-labelledby="history-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">LOCAL HISTORY</p>
+            <h2 id="history-title">Recent evaluations</h2>
+          </div>
+          <button id="clear-history" class="quiet" type="button">Clear</button>
+        </div>
+        <ul id="history-list" class="history-list"></ul>
+      </section>
+
+      <footer>
+        <p>Session credentials clear when the browser session ends. History stores run IDs locally.</p>
+      </footer>
+    </main>
+    <script type="module" src="dist/sidepanel.js"></script>
+  </body>
+</html>

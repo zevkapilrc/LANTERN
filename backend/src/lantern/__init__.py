@@ -1,0 +1,1 @@
+"""LANTERN backend application."""

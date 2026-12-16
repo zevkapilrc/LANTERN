@@ -1,0 +1,79 @@
+:root {
+  color-scheme: light dark;
+  font-family: "Segoe UI", Inter, system-ui, sans-serif;
+  color: var(--text);
+  background: var(--canvas);
+}
+
+body {
+  width: 100%;
+  min-width: 280px;
+  min-height: 100vh;
+  max-height: none;
+  overflow-x: hidden;
+  font-size: 13px;
+}
+
+main { max-width: 900px; margin: 0 auto; padding: 18px; }
+.workspace-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+.workspace-notice h2 { margin-bottom: 8px; }
+.workspace-notice > p:last-of-type { margin: 0; color: var(--quiet); line-height: 1.55; }
+.unavailable-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
+.unavailable-actions span { padding: 5px 8px; border: 1px solid var(--border); border-radius: 999px; color: var(--quiet); font-size: 10px; }
+.conversations h2 { margin-bottom: 0; }
+.conversation-actions { display: flex; gap: 6px; }
+.conversation-list { display: grid; gap: 6px; max-height: 160px; overflow-y: auto; margin: 10px 0; padding: 0; list-style: none; }
+.conversation-entry { width: 100%; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); color: var(--text); text-align: left; }
+.conversation-entry[aria-current="true"] { border-color: var(--accent); box-shadow: inset 3px 0 var(--accent); }
+.conversation-entry small { display: block; margin-top: 4px; color: var(--muted); }
+.active-conversation { border-top: 1px solid var(--border); padding-top: 10px; }
+.active-conversation h3 { margin: 0 0 8px; font-size: 13px; }
+.conversation-messages { display: grid; gap: 8px; max-height: 300px; overflow-y: auto; }
+.conversation-message { padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); overflow-wrap: anywhere; }
+.conversation-message p { margin: 5px 0 0; white-space: pre-wrap; }
+.conversation-message small { color: var(--muted); }
+.conversation-message.assistant { border-left: 3px solid var(--accent); }
+.conversation-actions button, .button-row button { min-height: 34px; }
+.conversations .disclaimer { margin: 9px 0 0; }
+.capture .section-heading { align-items: flex-start; }
+.capture .section-heading button { flex-shrink: 0; }
+.tab-context { margin: 10px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 8px 0; }
+.tab-context > summary { cursor: pointer; font-weight: 650; }
+.tab-context .button-row { margin: 8px 0; }
+.tab-list { display: grid; gap: 6px; max-height: 220px; overflow-y: auto; margin: 8px 0; padding: 0; list-style: none; }
+.tab-choice { display: flex; align-items: flex-start; gap: 8px; overflow-wrap: anywhere; padding: 8px; border: 1px solid var(--border); border-radius: 8px; }
+.tab-choice input { width: auto; margin: 3px 0 0; flex: 0 0 auto; }
+.context-sources { display: grid; gap: 8px; margin: 8px 0; padding: 0; list-style: none; }
+.context-source { padding: 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); }
+.context-source-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.context-source-header strong { overflow-wrap: anywhere; }
+.context-source-url { margin: 4px 0; overflow-wrap: anywhere; }
+.context-source-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.context-source-actions button { min-height: 30px; padding: 4px 8px; }
+.context-source textarea { margin-top: 6px; }
+.context-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.context-heading button { min-height: 30px; padding: 4px 8px; }
+.settings { margin-bottom: 12px; }
+.settings > summary { margin: 0; }
+.settings[open] > summary { margin-bottom: 8px; }
+.page-source { margin-top: 8px; }
+.preview .disclaimer { margin-top: 6px; }
+.history-item button { min-height: 28px; padding: 4px 8px; }
+.message { overflow-wrap: anywhere; }
+footer { padding: 0 2px 8px; }
+
+@media (max-width: 420px) {
+  main { padding: 12px; }
+  .workspace-header { align-items: flex-start; }
+  .conversations .section-heading { align-items: flex-start; }
+  .conversation-actions { flex-direction: column; }
+  .capture .section-heading { flex-direction: column; }
+  .capture .section-heading button { width: 100%; }
+  .context-source-header { flex-direction: column; }
+  .context-source-actions { width: 100%; }
+  .context-source-actions button { flex: 1; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  button, input, textarea, select { transition: border-color 120ms ease, background-color 120ms ease; }
+}

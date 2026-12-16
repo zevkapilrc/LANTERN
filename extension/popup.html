@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>LANTERN</title>
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <main>
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">LOCAL RELIABILITY TOOLING</p>
+          <h1><span class="mark" aria-hidden="true"></span>LANTERN</h1>
+        </div>
+        <button id="open-side-panel" class="secondary" type="button">Open workspace</button>
+      </header>
+
+      <section class="connection panel" aria-labelledby="connection-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">CONNECTION</p>
+            <h2 id="connection-title">Local backend</h2>
+          </div>
+          <span id="connection-status" class="status" role="status">Not checked</span>
+        </div>
+        <label for="api-url">API base URL</label>
+        <input id="api-url" type="url" autocomplete="url" spellcheck="false">
+        <label for="project-id">Project ID</label>
+        <input id="project-id" type="text" autocomplete="off" spellcheck="false">
+        <label for="api-key">Project API key <span class="muted">(session only)</span></label>
+        <input id="api-key" type="password" autocomplete="off" spellcheck="false">
+        <div class="button-row">
+          <button id="connect" class="secondary" type="button">Save &amp; check</button>
+          <button id="clear-key" class="quiet" type="button">Remove key</button>
+        </div>
+      </section>
+
+      <section class="capture panel" aria-labelledby="capture-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">USER-INITIATED CAPTURE</p>
+            <h2 id="capture-title">Review an interaction</h2>
+          </div>
+        </div>
+        <p id="site-status" class="site-status">Checking current tab…</p>
+        <button id="use-selection" class="secondary full" type="button">Use selected page text as response</button>
+        <label for="input-text">Question / input</label>
+        <textarea id="input-text" rows="3" maxlength="100000" placeholder="Enter the question or prompt"></textarea>
+        <label for="output-text">AI response</label>
+        <textarea id="output-text" rows="4" maxlength="100000" placeholder="Select response text above or enter it here"></textarea>
+        <details>
+          <summary>Optional context and model details</summary>
+          <label for="context-text">Context</label>
+          <textarea id="context-text" rows="2" maxlength="100000"></textarea>
+          <div class="two-columns">
+            <div>
+              <label for="model-name">Model name</label>
+              <input id="model-name" type="text" maxlength="160">
+            </div>
+            <div>
+              <label for="model-version">Model version</label>
+              <input id="model-version" type="text" maxlength="80">
+            </div>
+          </div>
+        </details>
+        <div class="preview">
+          <strong>Submission preview</strong>
+          <p id="preview-text">Nothing will be sent until you review and confirm.</p>
+        </div>
+        <label class="consent">
+          <input id="confirm-submit" type="checkbox">
+          <span>I reviewed these fields and approve sending them to my configured LANTERN backend.</span>
+        </label>
+        <button id="submit" class="primary full" type="button" disabled>Evaluate approved content</button>
+        <p id="submission-status" class="message" role="status" aria-live="polite"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="quick-actions-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">AI QUICK ACTIONS</p>
+            <h2 id="quick-actions-title">Ask LANTERN</h2>
+          </div>
+        </div>
+        <div class="button-row quick-actions">
+          <button id="quick-ask" class="primary" type="button">Ask</button>
+          <button id="quick-summarize-selection" class="secondary" type="button">Summarize selection</button>
+          <button id="quick-explain-selection" class="secondary" type="button">Explain selection</button>
+          <button id="quick-summarize-page" class="secondary" type="button">Summarize page</button>
+        </div>
+      </section>
+
+      <section class="result panel" aria-labelledby="result-title" hidden>
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">PERSISTED RESULT</p>
+            <h2 id="result-title">Evaluation</h2>
+          </div>
+          <span id="run-status" class="status"></span>
+        </div>
+        <p id="run-id" class="mono"></p>
+        <ul id="scorer-results" class="score-list"></ul>
+        <p class="disclaimer">Scores are component-level baselines, not a combined reliability percentage. Evidence verification is not available in this integration.</p>
+        <button class="secondary full" type="button" disabled title="Studio frontend is not implemented yet">Studio report unavailable</button>
+      </section>
+
+      <section class="history panel" aria-labelledby="history-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">RECENT</p>
+            <h2 id="history-title">Evaluation history</h2>
+          </div>
+          <button id="clear-history" class="quiet" type="button">Clear</button>
+        </div>
+        <ul id="history-list" class="history-list"></ul>
+      </section>
+
+      <footer>
+        <p>Capture is manual. No page content is read until you request selection and confirm submission.</p>
+      </footer>
+    </main>
+    <script type="module" src="dist/popup.js"></script>
+  </body>
+</html>

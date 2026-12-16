@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "LANTERN Reliability Evaluator",
+  "version": "0.1.0",
+  "description": "Evaluate user-approved AI input and response text with your local LANTERN backend.",
+  "minimum_chrome_version": "114",
+  "background": {
+    "service_worker": "dist/background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "LANTERN",
+    "default_popup": "popup.html"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "permissions": ["activeTab", "identity", "scripting", "storage", "sidePanel"],
+  "optional_permissions": ["tabs"],
+  "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self';"
+  }
+}

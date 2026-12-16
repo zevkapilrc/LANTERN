@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lantern"
+version = "0.1.0"
+description = "Reliability testing and evaluation platform for language model systems"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "alembic>=1.15",
+    "fastapi>=0.115",
+    "httpx>=0.28",
+    "pydantic-settings>=2.8",
+    "scikit-learn>=1.7",
+    "sqlalchemy>=2.0.40",
+    "uvicorn>=0.34",
+]
+
+[project.scripts]
+lantern = "lantern.cli:main"
+
+[project.optional-dependencies]
+dev = [
+    "httpx>=0.28",
+    "pytest>=8.3",
+    "ruff>=0.11",
+]
+
+[tool.setuptools.packages.find]
+where = ["backend/src"]
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests", "sdk/tests"]
+pythonpath = ["backend/src", "sdk/src"]
+
+[tool.ruff]
+line-length = 100
+src = ["backend/src", "backend/tests", "sdk/src"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
