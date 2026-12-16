@@ -8,6 +8,7 @@ import {
   type ScorerResult,
 } from "./client.js";
 import { loadSettings, saveSettings } from "./storage.js";
+import { activeWorkspace } from "./workspace.js";
 import { requestBackendPermission } from "./permissions.js";
 
 const DEFAULT_API_URL = "http://127.0.0.1:8000";
@@ -20,7 +21,6 @@ const $ = <T extends HTMLElement>(id: string): T => {
 const fields = {
   apiUrl: $("api-url") as HTMLInputElement,
   projectId: $("project-id") as HTMLInputElement,
-  apiKey: $("api-key") as HTMLInputElement,
   modelName: $("model-name") as HTMLInputElement,
   modelVersion: $("model-version") as HTMLInputElement,
   input: $("input-text") as HTMLTextAreaElement,
@@ -32,7 +32,7 @@ const fields = {
 let currentSettings: ExtensionSettings = {
   apiBaseUrl: DEFAULT_API_URL,
   projectId: "",
-  apiKey: "",
+  sessionId: "",
   modelName: "",
   modelVersion: "",
 };
@@ -47,7 +47,7 @@ function settingsFromForm(): ExtensionSettings {
   return {
     apiBaseUrl: fields.apiUrl.value.trim(),
     projectId: fields.projectId.value.trim(),
-    apiKey: fields.apiKey.value.trim(),
+    sessionId: currentSettings.sessionId,
     modelName: fields.modelName.value.trim(),
     modelVersion: fields.modelVersion.value.trim(),
   };
@@ -67,8 +67,6 @@ function updatePreview(): void {
   $("submit").toggleAttribute(
     "disabled",
     !fields.confirm.checked ||
-      !fields.projectId.value.trim() ||
-      !fields.apiKey.value.trim() ||
       !fields.input.value.trim() ||
       !fields.output.value.trim(),
   );
@@ -158,9 +156,6 @@ async function detectSite(): Promise<void> {
     if (hostname === "chatgpt.com" || hostname.endsWith(".chatgpt.com")) {
       siteStatus.textContent =
         "ChatGPT tab: user-selected text is available. No conversation is read automatically.";
-    } else if (hostname === "gemini.google.com") {
-      siteStatus.textContent =
-        "Gemini tab: user-selected text is available. No conversation is read automatically.";
     } else if (hostname) {
       siteStatus.textContent =
         "Manual text entry is available on this site. No page content is read automatically.";
@@ -177,8 +172,7 @@ async function detectSite(): Promise<void> {
 async function restoreSettings(): Promise<void> {
   const saved = await loadSettings();
   fields.apiUrl.value = saved?.apiBaseUrl ?? DEFAULT_API_URL;
-  fields.projectId.value = saved?.projectId ?? "";
-  fields.apiKey.value = saved?.apiKey ?? "";
+  fields.projectId.value = "";
   fields.modelName.value = saved?.modelName ?? "";
   fields.modelVersion.value = saved?.modelVersion ?? "";
   currentSettings = settingsFromForm();
@@ -199,6 +193,11 @@ async function connect(): Promise<void> {
     }
     await persistSettings();
     await checkBackend(currentSettings.apiBaseUrl);
+    const workspace = await activeWorkspace(currentSettings.apiBaseUrl);
+    currentSettings.projectId = workspace.projectId;
+    currentSettings.sessionId = workspace.sessionId;
+    fields.projectId.value = workspace.projectId;
+    await saveSettings(currentSettings);
     status.textContent = "Connected";
     status.className = "status ok";
     showMessage("Backend health check succeeded.");
@@ -240,6 +239,13 @@ async function submit(): Promise<void> {
       throw new Error("Permission to connect to this backend was not granted.");
     }
     await persistSettings();
+    if (!currentSettings.sessionId) {
+      const workspace = await activeWorkspace(currentSettings.apiBaseUrl);
+      currentSettings.projectId = workspace.projectId;
+      currentSettings.sessionId = workspace.sessionId;
+      fields.projectId.value = workspace.projectId;
+      await saveSettings(currentSettings);
+    }
     const response = await submitEvaluationEvent(currentSettings, {
       inputText: fields.input.value,
       outputText: fields.output.value,
@@ -296,7 +302,7 @@ async function openSidePanelWithAction(
 }
 
 async function refreshRecentStatuses(): Promise<void> {
-  if (!currentSettings.apiKey || !currentSettings.projectId) return;
+  if (!currentSettings.sessionId || !currentSettings.projectId) return;
   const history = await readHistory();
   let changed = false;
   for (const entry of history) {
@@ -305,7 +311,7 @@ async function refreshRecentStatuses(): Promise<void> {
       entry.status = evaluation.evaluation_run.status;
       changed = true;
     } catch {
-      // Keep locally recorded history when the backend is offline or the key was revoked.
+      // Keep locally recorded history when the backend is offline or the session is unavailable.
     }
   }
   if (changed) {
@@ -316,6 +322,15 @@ async function refreshRecentStatuses(): Promise<void> {
 
 async function initialize(): Promise<void> {
   await restoreSettings();
+  fields.projectId.value = "";
+  try {
+    const workspace = await activeWorkspace(currentSettings.apiBaseUrl);
+    currentSettings.projectId = workspace.projectId;
+    currentSettings.sessionId = workspace.sessionId;
+    fields.projectId.value = workspace.projectId;
+  } catch {
+    // The user can select and connect a backend when the local default is unavailable.
+  }
   await renderHistory();
   await detectSite();
   updatePreview();
@@ -350,17 +365,9 @@ async function initialize(): Promise<void> {
   $("use-selection").addEventListener("click", () => void useSelectedText());
   $("submit").addEventListener("click", () => void submit());
   $("confirm-submit").addEventListener("change", updatePreview);
-  for (const field of [fields.input, fields.output, fields.context, fields.projectId, fields.apiKey]) {
+  for (const field of [fields.input, fields.output, fields.context]) {
     field.addEventListener("input", updatePreview);
   }
-  $("clear-key").addEventListener("click", async () => {
-    fields.apiKey.value = "";
-    currentSettings = settingsFromForm();
-    await saveSettings(currentSettings);
-    $("connection-status").textContent = "Key removed";
-    $("connection-status").className = "status";
-    updatePreview();
-  });
   $("clear-history").addEventListener("click", async () => {
     await chrome.storage.local.remove("lanternHistory");
     await renderHistory();

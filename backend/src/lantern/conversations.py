@@ -44,9 +44,12 @@ class ConversationService:
         project_id: UUID,
         conversation_id: UUID,
         owner_user_id: UUID | None = None,
+        owner_session_id: UUID | None = None,
     ) -> Conversation:
         owner_filter = (
-            Conversation.owner_user_id.is_(None)
+            Conversation.owner_session_id == owner_session_id
+            if owner_session_id is not None
+            else Conversation.owner_user_id.is_(None)
             if owner_user_id is None
             else Conversation.owner_user_id == owner_user_id
         )
@@ -67,10 +70,12 @@ class ConversationService:
         project_id: UUID,
         payload: ConversationCreate,
         owner_user_id: UUID | None = None,
+        owner_session_id: UUID | None = None,
     ) -> Conversation:
         conversation = Conversation(
             project_id=project_id,
             owner_user_id=owner_user_id,
+            owner_session_id=owner_session_id,
             title=payload.title,
         )
         session.add(conversation)
@@ -84,9 +89,12 @@ class ConversationService:
         page: int,
         page_size: int,
         owner_user_id: UUID | None = None,
+        owner_session_id: UUID | None = None,
     ) -> dict[str, Any]:
         owner_filter = (
-            Conversation.owner_user_id.is_(None)
+            Conversation.owner_session_id == owner_session_id
+            if owner_session_id is not None
+            else Conversation.owner_user_id.is_(None)
             if owner_user_id is None
             else Conversation.owner_user_id == owner_user_id
         )
@@ -114,8 +122,9 @@ class ConversationService:
         project_id: UUID,
         conversation_id: UUID,
         owner_user_id: UUID | None = None,
+        owner_session_id: UUID | None = None,
     ) -> Conversation:
-        return self._get(session, project_id, conversation_id, owner_user_id)
+        return self._get(session, project_id, conversation_id, owner_user_id, owner_session_id)
 
     def update(
         self,
@@ -124,8 +133,11 @@ class ConversationService:
         conversation_id: UUID,
         payload: ConversationUpdate,
         owner_user_id: UUID | None = None,
+        owner_session_id: UUID | None = None,
     ) -> Conversation:
-        conversation = self._get(session, project_id, conversation_id, owner_user_id)
+        conversation = self._get(
+            session, project_id, conversation_id, owner_user_id, owner_session_id
+        )
         conversation.title = payload.title
         conversation.updated_at = datetime.now(UTC)
         _commit(session)
@@ -137,8 +149,11 @@ class ConversationService:
         project_id: UUID,
         conversation_id: UUID,
         owner_user_id: UUID | None = None,
+        owner_session_id: UUID | None = None,
     ) -> None:
-        conversation = self._get(session, project_id, conversation_id, owner_user_id)
+        conversation = self._get(
+            session, project_id, conversation_id, owner_user_id, owner_session_id
+        )
         session.delete(conversation)
         _commit(session)
 
@@ -149,8 +164,11 @@ class ConversationService:
         conversation_id: UUID,
         payload: ConversationMessageCreate,
         owner_user_id: UUID | None = None,
+        owner_session_id: UUID | None = None,
     ) -> ConversationMessage:
-        conversation = self._get(session, project_id, conversation_id, owner_user_id)
+        conversation = self._get(
+            session, project_id, conversation_id, owner_user_id, owner_session_id
+        )
         message = ConversationMessage(
             conversation_id=conversation.id,
             role="user",
@@ -171,12 +189,14 @@ class ConversationService:
         user_metadata: dict[str, Any],
         assistant_metadata: dict[str, Any],
         owner_user_id: UUID,
+        owner_session_id: UUID | None = None,
     ) -> tuple[ConversationMessage, ConversationMessage]:
         conversation = self._get(
             session,
             project_id,
             conversation_id,
             owner_user_id=owner_user_id,
+            owner_session_id=owner_session_id,
         )
         user_message = ConversationMessage(
             conversation_id=conversation.id,
@@ -203,8 +223,11 @@ class ConversationService:
         page: int,
         page_size: int,
         owner_user_id: UUID | None = None,
+        owner_session_id: UUID | None = None,
     ) -> dict[str, Any]:
-        conversation = self._get(session, project_id, conversation_id, owner_user_id)
+        conversation = self._get(
+            session, project_id, conversation_id, owner_user_id, owner_session_id
+        )
         statement = (
             select(ConversationMessage)
             .where(ConversationMessage.conversation_id == conversation.id)

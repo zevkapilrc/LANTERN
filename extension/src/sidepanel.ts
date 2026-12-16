@@ -1,4 +1,4 @@
-import {
+﻿import {
   appendConversationMessage,
   checkBackend,
   createConversation,
@@ -9,7 +9,6 @@ import {
   LanternApiError,
   listConversationMessages,
   listConversations,
-  listOwnedProjects,
   submitEvaluationEvent,
   streamConversationResponse,
   type ConversationMessage,
@@ -32,11 +31,7 @@ import {
   type CapturedPage,
   type ContextSource,
 } from "./context.js";
-import {
-  activeAuthSession,
-  signIn as startUserSignIn,
-  signOut as endUserSignIn,
-} from "./auth.js";
+import { activeWorkspace } from "./workspace.js";
 import {
   clearHistory,
   loadHistory,
@@ -44,7 +39,7 @@ import {
   saveHistoryEntry,
   saveSettings,
 } from "./storage.js";
-import type { AuthSession } from "./storage.js";
+import type { AnonymousWorkspace } from "./storage.js";
 import { requestBackendPermission } from "./permissions.js";
 
 const DEFAULT_API_URL = "http://127.0.0.1:8000";
@@ -57,7 +52,6 @@ const $ = <T extends HTMLElement>(id: string): T => {
 const fields = {
   apiUrl: $("api-url") as HTMLInputElement,
   projectId: $("project-id") as HTMLInputElement,
-  apiKey: $("api-key") as HTMLInputElement,
   modelName: $("model-name") as HTMLInputElement,
   modelVersion: $("model-version") as HTMLInputElement,
   input: $("input-text") as HTMLTextAreaElement,
@@ -88,13 +82,15 @@ function showConversationStatus(message: string, error = false): void {
 }
 
 function hasConversationAccess(): boolean {
-  return Boolean(currentSettings.projectId.trim() && authSession);
+  return Boolean(currentSettings.projectId.trim() && workspaceSession);
 }
 
-async function requireAuthSession(): Promise<AuthSession> {
-  const active = await activeAuthSession(currentSettings.apiBaseUrl);
-  if (!active) throw new Error("Sign in to LANTERN first.");
-  authSession = active;
+async function requireAnonymousWorkspace(): Promise<AnonymousWorkspace> {
+  const active = await activeWorkspace(currentSettings.apiBaseUrl);
+  workspaceSession = active;
+  currentSettings.projectId = active.projectId;
+  currentSettings.sessionId = active.sessionId;
+  fields.projectId.value = active.projectId;
   return active;
 }
 
@@ -108,10 +104,10 @@ function resetConversationView(): void {
   conversationFields.input.value = "";
   conversationFields.shareContext.checked = false;
   conversationFields.earlier.hidden = true;
-  showConversationStatus("Sign in and select a project you own to load conversations.");
+  showConversationStatus("Create or restore your private workspace to load conversations.");
   assistantCapabilities = undefined;
   conversationFields.assistantStatus.textContent =
-    "Sign in and select a project to check AI provider availability.";
+    "Checking AI provider availability.";
 }
 
 function updateConversationControls(): void {
@@ -171,7 +167,7 @@ interface TabChoice {
 function conversationError(error: unknown): string {
   if (error instanceof LanternApiError) {
     if (error.statusCode === 401) {
-      return "Your LANTERN sign-in expired or was revoked. Sign in again.";
+      return "Your private LANTERN workspace could not be found. Refresh to create a new workspace.";
     }
     return `${error.message} (${error.code})`;
   }
@@ -214,10 +210,10 @@ function createMessageElement(message: ConversationMessage): HTMLElement {
 }
 
 async function renderConversationHistory(): Promise<void> {
-  const session = await requireAuthSession();
+  const session = await requireAnonymousWorkspace();
   const result = await listConversations(
     currentSettings,
-    session.accessToken,
+    session.sessionId,
     1,
     50,
   );
@@ -233,18 +229,18 @@ async function renderConversationHistory(): Promise<void> {
 
 async function refreshAssistantCapabilities(): Promise<void> {
   assistantCapabilities = undefined;
-  if (!authSession || !currentSettings.projectId.trim()) {
+  if (!workspaceSession || !currentSettings.projectId.trim()) {
     conversationFields.assistantStatus.textContent =
-      "Sign in and select a project to check AI provider availability.";
+      "Checking AI provider availability.";
     updateConversationControls();
     return;
   }
-  conversationFields.assistantStatus.textContent = "Checking LANTERN AI configuration…";
+  conversationFields.assistantStatus.textContent = "Checking LANTERN AI configurationâ€¦";
   try {
-    const session = await requireAuthSession();
+    const session = await requireAnonymousWorkspace();
     assistantCapabilities = await getAssistantCapabilities(
       currentSettings,
-      session.accessToken,
+      session.sessionId,
     );
     if (assistantCapabilities.configured) {
       conversationFields.assistantStatus.textContent =
@@ -266,20 +262,21 @@ async function refreshAssistantCapabilities(): Promise<void> {
 }
 
 async function refreshConversations(): Promise<void> {
-  authSession = await activeAuthSession(currentSettings.apiBaseUrl).catch((error: unknown) => {
+  workspaceSession = await activeWorkspace(currentSettings.apiBaseUrl).catch((error: unknown) => {
     showConversationStatus(conversationError(error), true);
     return undefined;
   });
-  if (!authSession) {
-    $("auth-sign-in").hidden = false;
-    $("auth-sign-out").hidden = true;
-    showConversationStatus("Sign in to LANTERN to load your private conversations.");
+  if (!workspaceSession) {
+    showConversationStatus("Your private workspace is not ready.");
     await refreshAssistantCapabilities();
     updateConversationControls();
     return;
   }
+  currentSettings.projectId = workspaceSession.projectId;
+  currentSettings.sessionId = workspaceSession.sessionId;
+  fields.projectId.value = workspaceSession.projectId;
   if (!currentSettings.projectId.trim()) {
-    showConversationStatus("Set a project ID in settings to load its conversations.", true);
+    showConversationStatus("Create a private workspace to load conversations.", true);
     await refreshAssistantCapabilities();
     updateConversationControls();
     return;
@@ -297,12 +294,12 @@ async function loadConversationMessages(
   conversationId: string,
   options: { preserveEarlier?: boolean } = {},
 ): Promise<void> {
-  const session = await requireAuthSession();
+  const session = await requireAnonymousWorkspace();
   const preserveEarlier = options.preserveEarlier ?? false;
   const requestedPage = preserveEarlier ? conversationMessagePage - 1 : 1;
   const firstPage = await listConversationMessages(
     currentSettings,
-    session.accessToken,
+    session.sessionId,
     conversationId,
     requestedPage,
     100,
@@ -311,7 +308,7 @@ async function loadConversationMessages(
   if (!preserveEarlier && firstPage.pages > 1) {
     result = await listConversationMessages(
       currentSettings,
-      session.accessToken,
+      session.sessionId,
       conversationId,
       firstPage.pages,
       100,
@@ -336,7 +333,7 @@ async function selectConversation(conversation: ConversationRecord): Promise<voi
   conversationFields.input.value = "";
   conversationFields.shareContext.checked = false;
   updateConversationControls();
-  showConversationStatus("Loading saved messages…");
+  showConversationStatus("Loading saved messagesâ€¦");
   try {
     await loadConversationMessages(conversation.id);
     await renderConversationHistory();
@@ -352,14 +349,14 @@ async function selectConversation(conversation: ConversationRecord): Promise<voi
 
 async function startConversation(): Promise<void> {
   if (!currentSettings.projectId.trim()) {
-    showConversationStatus("Sign in and select a project you own first.", true);
+    showConversationStatus("Create an anonymous workspace first.", true);
     return;
   }
   try {
-    const session = await requireAuthSession();
+    const session = await requireAnonymousWorkspace();
     const conversation = await createConversation(
       currentSettings,
-      session.accessToken,
+      session.sessionId,
       "New conversation",
     );
     selectedConversationId = conversation.id;
@@ -406,12 +403,12 @@ async function saveConversationMessage(): Promise<void> {
   }
 
   conversationFields.save.disabled = true;
-  showConversationStatus("Saving the user message…");
+  showConversationStatus("Saving the user messageâ€¦");
   try {
-    const session = await requireAuthSession();
+    const session = await requireAnonymousWorkspace();
     await appendConversationMessage(
       currentSettings,
-      session.accessToken,
+      session.sessionId,
       selectedConversationId,
       content,
     );
@@ -468,16 +465,16 @@ async function generateAssistantResponse(): Promise<void> {
     return;
   }
   conversationFields.generate.disabled = true;
-  conversationFields.generate.textContent = "Generating…";
+  conversationFields.generate.textContent = "Generatingâ€¦";
   conversationFields.assistantStatus.textContent =
-    "Sending this request to the configured LANTERN provider…";
+    "Sending this request to the configured LANTERN providerâ€¦";
   generationAbort = new AbortController();
   updateConversationControls();
   let streamContent = "";
   const liveMessage = document.createElement("article");
   liveMessage.className = "conversation-message assistant";
   const liveHeading = document.createElement("small");
-  liveHeading.textContent = "Assistant · streaming";
+  liveHeading.textContent = "Assistant Â· streaming";
   const liveBody = document.createElement("p");
   liveBody.textContent = "";
   liveMessage.append(liveHeading, liveBody);
@@ -485,11 +482,11 @@ async function generateAssistantResponse(): Promise<void> {
     conversationFields.messages.append(liveMessage);
   }
   try {
-    const session = await requireAuthSession();
+    const session = await requireAnonymousWorkspace();
     if (capabilities.streaming_supported) {
       await streamConversationResponse(
         currentSettings,
-        session.accessToken,
+        session.sessionId,
         selectedConversationId,
         {
           message,
@@ -521,7 +518,7 @@ async function generateAssistantResponse(): Promise<void> {
     } else {
       const result = await generateConversationResponse(
         currentSettings,
-        session.accessToken,
+        session.sessionId,
         selectedConversationId,
         {
           message,
@@ -582,11 +579,11 @@ async function loadEarlierConversationMessages(): Promise<void> {
 async function removeConversation(): Promise<void> {
   if (!selectedConversationId) return;
   try {
-    const session = await requireAuthSession();
+    const session = await requireAnonymousWorkspace();
     if (!window.confirm("Delete this conversation and all of its saved messages?")) return;
     await deleteConversation(
       currentSettings,
-      session.accessToken,
+      session.sessionId,
       selectedConversationId,
     );
     selectedConversationId = undefined;
@@ -605,11 +602,11 @@ async function removeConversation(): Promise<void> {
 let currentSettings: ExtensionSettings = {
   apiBaseUrl: DEFAULT_API_URL,
   projectId: "",
-  apiKey: "",
+  sessionId: "",
   modelName: "",
   modelVersion: "",
 };
-let authSession: AuthSession | undefined;
+let workspaceSession: AnonymousWorkspace | undefined;
 let assistantCapabilities: AssistantProviderStatus | undefined;
 let generationAbort: AbortController | undefined;
 let contextSources: ContextSource[] = [];
@@ -628,7 +625,7 @@ function settingsFromForm(): ExtensionSettings {
   return {
     apiBaseUrl: fields.apiUrl.value.trim(),
     projectId: fields.projectId.value.trim(),
-    apiKey: fields.apiKey.value.trim(),
+    sessionId: workspaceSession?.sessionId ?? currentSettings.sessionId,
     modelName: fields.modelName.value.trim(),
     modelVersion: fields.modelVersion.value.trim(),
   };
@@ -656,13 +653,11 @@ function updatePreview(): void {
   };
   $("preview-text").textContent =
     lengths.input + lengths.output + lengths.context > 0
-      ? `${lengths.input} input chars · ${lengths.output} response chars · ${lengths.context} context chars · ${contextSources.length} captured sources. Only these edited fields and source metadata will be submitted.`
+      ? `${lengths.input} input chars Â· ${lengths.output} response chars Â· ${lengths.context} context chars Â· ${contextSources.length} captured sources. Only these edited fields and source metadata will be submitted.`
       : "Nothing will be sent until you review and confirm.";
   $("submit").toggleAttribute(
     "disabled",
     !fields.confirm.checked ||
-      !fields.projectId.value.trim() ||
-      !fields.apiKey.value.trim() ||
       !fields.input.value.trim() ||
       !fields.output.value.trim(),
   );
@@ -678,13 +673,13 @@ function renderScorers(scorers: ScorerResult[]): void {
     top.className = "score-top";
     const name = document.createElement("span");
     name.className = "score-name";
-    name.textContent = `${scorer.scorer_name} · ${scorer.scorer_version}`;
+    name.textContent = `${scorer.scorer_name} Â· ${scorer.scorer_version}`;
     const value = document.createElement("span");
     value.className = scorer.status === "scored" ? "score-value" : "status";
     value.textContent =
       scorer.status === "scored" && scorer.score !== null
         ? `${scorer.score} ${scorer.unit}`
-        : `${scorer.status}${scorer.error_state ? ` · ${scorer.error_state}` : ""}`;
+        : `${scorer.status}${scorer.error_state ? ` Â· ${scorer.error_state}` : ""}`;
     const explanation = document.createElement("p");
     explanation.className = "score-explanation";
     explanation.textContent = scorer.explanation;
@@ -728,7 +723,7 @@ async function renderHistory(): Promise<void> {
     const item = document.createElement("li");
     item.className = "history-item";
     const details = document.createElement("span");
-    details.textContent = `${entry.status} · ${new Date(entry.completedAt).toLocaleString()}`;
+    details.textContent = `${entry.status} Â· ${new Date(entry.completedAt).toLocaleString()}`;
     const open = document.createElement("button");
     open.type = "button";
     open.className = "secondary";
@@ -741,7 +736,7 @@ async function renderHistory(): Promise<void> {
 }
 
 async function openHistoryEntry(entry: RecentEvaluation): Promise<void> {
-  showMessage("Loading the persisted evaluation…");
+  showMessage("Loading the persisted evaluationâ€¦");
   try {
     const evaluation = await getEvaluation(currentSettings, entry.runId);
     renderResult(
@@ -758,8 +753,7 @@ async function openHistoryEntry(entry: RecentEvaluation): Promise<void> {
 async function restoreSettings(): Promise<void> {
   const saved = await loadSettings();
   fields.apiUrl.value = saved?.apiBaseUrl ?? DEFAULT_API_URL;
-  fields.projectId.value = saved?.projectId ?? "";
-  fields.apiKey.value = saved?.apiKey ?? "";
+  fields.projectId.value = "";
   fields.modelName.value = saved?.modelName ?? "";
   fields.modelVersion.value = saved?.modelVersion ?? "";
   currentSettings = settingsFromForm();
@@ -784,59 +778,6 @@ async function connect(): Promise<void> {
   }
 }
 
-async function signInUser(): Promise<void> {
-  const status = $("auth-status");
-  status.textContent = "Opening the LANTERN sign-in page…";
-  status.classList.remove("error");
-  let signedInSession: AuthSession | undefined;
-  try {
-    authSession = await startUserSignIn(currentSettings);
-    signedInSession = authSession;
-    $("auth-sign-in").hidden = true;
-    $("auth-sign-out").hidden = false;
-    status.textContent = `Signed in as ${authSession.user.email}.`;
-    const projects = await listOwnedProjects(
-      currentSettings.apiBaseUrl,
-      authSession.accessToken,
-    );
-    if (!currentSettings.projectId.trim() && projects.length === 1) {
-      fields.projectId.value = projects[0].id;
-      await persistSettings();
-    }
-    if (!projects.some((project) => project.id === currentSettings.projectId)) {
-      status.textContent = projects.length
-        ? "Signed in. Set an owned project ID in settings to load its conversations."
-        : "Signed in, but no project is associated with this account. Ask an administrator to associate one.";
-      updateConversationControls();
-      return;
-    }
-    updateConversationControls();
-    await refreshConversations();
-  } catch (error) {
-    authSession = signedInSession;
-    status.textContent = conversationError(error);
-    status.classList.add("error");
-    $("auth-sign-in").hidden = Boolean(authSession);
-    $("auth-sign-out").hidden = !authSession;
-    updateConversationControls();
-  }
-}
-
-async function signOutUser(): Promise<void> {
-  try {
-    await endUserSignIn(currentSettings);
-  } catch (error) {
-    $("auth-status").textContent = conversationError(error);
-    $("auth-status").classList.add("error");
-    return;
-  }
-  authSession = undefined;
-  $("auth-sign-in").hidden = false;
-  $("auth-sign-out").hidden = true;
-  $("auth-status").textContent = "Signed out.";
-  resetConversationView();
-  updateConversationControls();
-}
 
 function getContextText(): string {
   return buildContextText(contextSources, fields.context.value);
@@ -880,7 +821,7 @@ function renderContextSources(): void {
     url.className = "context-source-url mono";
     url.textContent = source.url;
     const captured = document.createElement("small");
-    captured.textContent = `Captured ${new Date(source.capturedAt).toLocaleString()} · ${source.captureStatus}`;
+    captured.textContent = `Captured ${new Date(source.capturedAt).toLocaleString()} Â· ${source.captureStatus}`;
     details.append(title, url, captured);
 
     const actions = document.createElement("div");
@@ -939,7 +880,7 @@ function addCapturedPage(page: CapturedPage, tabId?: number): "added" | "duplica
 
 async function capturePage(): Promise<void> {
   const pageStatus = $("page-status");
-  pageStatus.textContent = "Requesting current-page context…";
+  pageStatus.textContent = "Requesting current-page contextâ€¦";
   try {
     const response = (await chrome.runtime.sendMessage({
       type: "LANTERN_CAPTURE_ACTIVE_PAGE",
@@ -1008,7 +949,7 @@ async function refreshContextSource(sourceId: string): Promise<void> {
     $("context-source-status").textContent = "This source URL is not eligible for capture.";
     return;
   }
-  $("context-source-status").textContent = `Requesting access to refresh ${source.title}…`;
+  $("context-source-status").textContent = `Requesting access to refresh ${source.title}â€¦`;
   try {
     const permissionGranted = await chrome.permissions.request({ origins: [origin] });
     if (!permissionGranted) {
@@ -1066,7 +1007,7 @@ function renderTabChoices(): void {
     checkbox.setAttribute("aria-label", `Select tab: ${tab.title || displaySourceUrl(tab.url)}`);
     checkbox.addEventListener("change", updateSelectedTabsCount);
     const details = document.createElement("span");
-    details.textContent = `${tab.title || "Untitled page"} · ${displaySourceUrl(tab.url)}`;
+    details.textContent = `${tab.title || "Untitled page"} Â· ${displaySourceUrl(tab.url)}`;
     label.append(checkbox, details);
     item.append(label);
     list.append(item);
@@ -1075,7 +1016,7 @@ function renderTabChoices(): void {
 
 async function listOpenTabs(): Promise<void> {
   const status = $("tab-status");
-  status.textContent = "Requesting optional tab-list permission…";
+  status.textContent = "Requesting optional tab-list permissionâ€¦";
   status.classList.remove("error");
   try {
     const granted = await chrome.permissions.request({ permissions: ["tabs"] });
@@ -1130,7 +1071,7 @@ async function captureSelectedTabs(): Promise<void> {
     status.classList.add("error");
     return;
   }
-  status.textContent = "Requesting access only for the selected tab origins…";
+  status.textContent = "Requesting access only for the selected tab originsâ€¦";
   status.classList.remove("error");
   try {
     const granted = await chrome.permissions.request({ origins });
@@ -1193,7 +1134,7 @@ async function captureSelectedTabs(): Promise<void> {
 
 async function submit(): Promise<void> {
   $("submit").setAttribute("disabled", "");
-  showMessage("Submitting only the approved content…");
+  showMessage("Submitting only the approved contentâ€¦");
   try {
     if (!(await requestBackendPermission(fields.apiUrl.value.trim()))) {
       throw new Error("Permission to connect to this backend was not granted.");
@@ -1275,16 +1216,12 @@ async function initialize(): Promise<void> {
   await restoreSettings();
   await renderHistory();
   try {
-    authSession = await activeAuthSession(currentSettings.apiBaseUrl);
-    if (authSession) {
-      $("auth-status").textContent = `Signed in as ${authSession.user.email}.`;
-      $("auth-sign-in").hidden = true;
-      $("auth-sign-out").hidden = false;
-    }
+    workspaceSession = await activeWorkspace(currentSettings.apiBaseUrl);
+    currentSettings.projectId = workspaceSession.projectId;
+    currentSettings.sessionId = workspaceSession.sessionId;
+    fields.projectId.value = workspaceSession.projectId;
   } catch (error) {
-    authSession = undefined;
-    $("auth-status").textContent = conversationError(error);
-    $("auth-status").classList.add("error");
+    workspaceSession = undefined;
   }
   await applyPendingPopupAction();
   updatePreview();
@@ -1302,19 +1239,9 @@ async function initialize(): Promise<void> {
   $("connect").addEventListener("click", () => void connect());
   $("submit").addEventListener("click", () => void submit());
   $("confirm-submit").addEventListener("change", updatePreview);
-  for (const field of [fields.input, fields.output, fields.context, fields.projectId, fields.apiKey]) {
+  for (const field of [fields.input, fields.output, fields.context, fields.projectId]) {
     field.addEventListener("input", updatePreview);
   }
-  $("clear-key").addEventListener("click", async () => {
-    fields.apiKey.value = "";
-    currentSettings = settingsFromForm();
-    await saveSettings(currentSettings);
-    $("connection-status").textContent = "Key removed";
-    $("connection-status").className = "status";
-    resetConversationView();
-    updateConversationControls();
-    updatePreview();
-  });
   $("clear-history").addEventListener("click", async () => {
     await clearHistory();
     await renderHistory();
@@ -1332,11 +1259,9 @@ async function initialize(): Promise<void> {
     "click",
     () => void loadEarlierConversationMessages(),
   );
-  $("auth-sign-in").addEventListener("click", () => void signInUser());
-  $("auth-sign-out").addEventListener("click", () => void signOutUser());
   fields.context.addEventListener("input", updateConversationControls);
   updateConversationControls();
-  if (authSession && currentSettings.projectId.trim()) await refreshConversations();
+  if (workspaceSession && currentSettings.projectId.trim()) await refreshConversations();
 }
 
 void initialize();

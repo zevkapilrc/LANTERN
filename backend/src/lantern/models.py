@@ -77,6 +77,20 @@ class Project(TimestampMixin, Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class AnonymousSession(TimestampMixin, Base):
+    """A browser workspace capability, scoped to one server-created project."""
+
+    __tablename__ = "anonymous_sessions"
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    project_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        unique=True,
+        nullable=False,
+    )
+
+
 class ProjectAPIKey(TimestampMixin, Base):
     __tablename__ = "project_api_keys"
     __table_args__ = (
@@ -147,6 +161,7 @@ class AIUsage(TimestampMixin, Base):
     __tablename__ = "ai_usage"
     __table_args__ = (
         UniqueConstraint("user_id", "usage_date", name="uq_ai_usage_user_day"),
+        UniqueConstraint("owner_session_id", "usage_date", name="uq_ai_usage_session_day"),
         CheckConstraint("request_count >= 0", name="ck_ai_usage_request_count"),
         CheckConstraint("input_tokens >= 0", name="ck_ai_usage_input_tokens"),
         CheckConstraint("output_tokens >= 0", name="ck_ai_usage_output_tokens"),
@@ -154,8 +169,11 @@ class AIUsage(TimestampMixin, Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
-    user_id: Mapped[UUID] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True
+    )
+    owner_session_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("anonymous_sessions.id", ondelete="CASCADE"), nullable=True
     )
     project_id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
@@ -167,26 +185,6 @@ class AIUsage(TimestampMixin, Base):
     output_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
 
-class TavilySearch(TimestampMixin, Base):
-    __tablename__ = "tavily_searches"
-    __table_args__ = (
-        CheckConstraint("result_count >= 0", name="ck_tavily_searches_result_count"),
-        Index("ix_tavily_searches_user_created", "user_id", "created_at"),
-    )
-
-    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
-    user_id: Mapped[UUID] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
-    )
-    project_id: Mapped[UUID] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
-    )
-    query: Mapped[str] = mapped_column(String(500), nullable=False)
-    search_depth: Mapped[str] = mapped_column(String(20), nullable=False)
-    results_json: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)
-    result_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-
-
 class KnowledgeItem(TimestampMixin, Base):
     __tablename__ = "knowledge_items"
     __table_args__ = (
@@ -196,8 +194,11 @@ class KnowledgeItem(TimestampMixin, Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
-    owner_user_id: Mapped[UUID] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    owner_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True
+    )
+    owner_session_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("anonymous_sessions.id", ondelete="CASCADE"), nullable=True
     )
     project_id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
@@ -224,6 +225,9 @@ class Conversation(TimestampMixin, Base):
     )
     owner_user_id: Mapped[UUID | None] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True
+    )
+    owner_session_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("anonymous_sessions.id", ondelete="CASCADE"), nullable=True
     )
     title: Mapped[str] = mapped_column(String(200), nullable=False)
 

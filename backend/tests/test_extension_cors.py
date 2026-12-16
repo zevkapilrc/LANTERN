@@ -20,12 +20,11 @@ def test_extension_conversation_delete_preflight_is_allowed(client: TestClient) 
 def test_extension_conversation_update_preflight_is_allowed(client: TestClient) -> None:
     origin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
     response = client.options(
-        "/api/v1/user/projects/00000000-0000-0000-0000-000000000001/conversations/"
-        "00000000-0000-0000-0000-000000000002",
+        "/api/v1/anonymous/conversations/00000000-0000-0000-0000-000000000002",
         headers={
             "Origin": origin,
             "Access-Control-Request-Method": "PATCH",
-            "Access-Control-Request-Headers": "authorization,content-type",
+            "Access-Control-Request-Headers": "x-lantern-session-id,content-type",
         },
     )
 

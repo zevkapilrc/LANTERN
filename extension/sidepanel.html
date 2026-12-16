@@ -41,15 +41,10 @@
             <h2 id="conversations-title">Conversation history</h2>
           </div>
           <div class="conversation-actions">
-            <button id="auth-sign-in" class="secondary" type="button">Sign in</button>
-            <button id="auth-sign-out" class="quiet" type="button" hidden>Sign out</button>
             <button id="new-conversation" class="secondary" type="button" disabled>New</button>
             <button id="refresh-conversations" class="quiet" type="button" disabled>Refresh</button>
           </div>
         </div>
-        <p id="auth-status" class="site-status" role="status" aria-live="polite">
-          Sign in to load your private conversations.
-        </p>
         <p id="conversation-status" class="site-status" role="status" aria-live="polite">
           Configure the project backend to load conversations.
         </p>
@@ -60,7 +55,7 @@
           <button id="load-earlier-messages" class="quiet full" type="button" hidden>Load earlier messages</button>
         </div>
         <p id="assistant-status" class="site-status" role="status" aria-live="polite">
-          Sign in and select a project to check AI provider availability.
+          Checking AI provider availability.
         </p>
         <label for="assistant-task-type">Response mode</label>
         <select id="assistant-task-type" disabled>
@@ -93,10 +88,7 @@
         <summary>Backend and project settings</summary>
         <label for="api-url">API base URL</label>
         <input id="api-url" type="url" autocomplete="url" spellcheck="false">
-        <label for="project-id">Project ID</label>
-        <input id="project-id" type="text" autocomplete="off" spellcheck="false">
-        <label for="api-key">Project API key <span class="muted">(session only)</span></label>
-        <input id="api-key" type="password" autocomplete="off" spellcheck="false">
+        <input id="project-id" type="hidden">
         <div class="two-columns">
           <div>
             <label for="model-name">Model label</label>
@@ -109,7 +101,6 @@
         </div>
         <div class="button-row">
           <button id="connect" class="secondary" type="button">Save &amp; check</button>
-          <button id="clear-key" class="quiet" type="button">Remove key</button>
         </div>
       </details>
 

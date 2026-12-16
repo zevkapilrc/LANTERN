@@ -1,11 +1,10 @@
 {
   "name": "lantern-browser-extension",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.json && node scripts/build.mjs",
-    "build:chrome:safe": "node scripts/build-safe-browser.mjs chrome",
+    "build": "tsc -p tsconfig.json",
     "build:edge:safe": "node scripts/build-safe-browser.mjs edge",
     "test": "npm run build && node --test tests/*.test.mjs"
   },

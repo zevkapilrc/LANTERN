@@ -7,10 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const extensionRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const buildRoot = path.join(extensionRoot, "build");
-const browser = process.argv[2] ?? "edge";
-if (browser !== "chrome" && browser !== "edge") {
-  throw new Error("Choose a supported browser: chrome or edge.");
-}
+const browser = "edge";
 const output = path.join(
   buildRoot,
   `${browser}-safe-${Date.now()}-${randomUUID().slice(0, 8)}`,

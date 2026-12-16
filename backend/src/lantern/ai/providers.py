@@ -3,7 +3,6 @@ import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Literal, Protocol, TypeGuard, cast
-from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -67,58 +66,16 @@ class ChatProvider(Protocol):
     ) -> AsyncIterator[ProviderStreamChunk]: ...
 
 
-def _validated_base_url(value: str, *, local_only: bool = False) -> str:
-    try:
-        parsed = urlsplit(value)
-        hostname = parsed.hostname
-    except ValueError as exc:
-        raise ServiceError(
-            503,
-            "ai_provider_misconfigured",
-            "The configured AI provider URL is invalid.",
-        ) from exc
-    if (
-        parsed.scheme not in {"http", "https"}
-        or not hostname
-        or parsed.username
-        or parsed.password
-        or parsed.query
-        or parsed.fragment
-    ):
-        raise ServiceError(
-            503,
-            "ai_provider_misconfigured",
-            "The configured AI provider URL is invalid.",
-        )
-    is_local = hostname.casefold() in {"localhost", "127.0.0.1", "::1"}
-    if parsed.scheme != "https" and not is_local:
-        raise ServiceError(
-            503,
-            "ai_provider_misconfigured",
-            "HTTPS is required for remote AI provider endpoints.",
-        )
-    if local_only and not is_local:
-        raise ServiceError(
-            503,
-            "ai_provider_misconfigured",
-            "The local AI provider must use a loopback address.",
-        )
-    return value.rstrip("/")
-
-
-class OpenAICompatibleProvider:
+class GroqProvider:
     def __init__(
         self,
         *,
-        name: str,
-        base_url: str,
-        api_key: str | None,
+        api_key: str,
         timeout_seconds: int,
-        local_only: bool = False,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
-        self.name = name
-        self.base_url = _validated_base_url(base_url, local_only=local_only)
+        self.name = "groq"
+        self.base_url = "https://api.groq.com/openai/v1"
         self.api_key = api_key
         self.timeout_seconds = timeout_seconds
         self.transport = transport
@@ -172,7 +129,7 @@ class OpenAICompatibleProvider:
                 "ai_provider_transport_error",
                 "The AI provider request failed.",
             ) from exc
-        return _openai_result(response, self.name, model)
+        return _groq_result(response, model)
 
     async def stream_complete(
         self,
@@ -272,83 +229,6 @@ class OpenAICompatibleProvider:
             ) from exc
 
 
-class GeminiProvider:
-    def __init__(
-        self,
-        *,
-        api_key: str,
-        timeout_seconds: int,
-        transport: httpx.AsyncBaseTransport | None = None,
-    ) -> None:
-        self.api_key = api_key
-        self.timeout_seconds = timeout_seconds
-        self.transport = transport
-
-    async def complete(
-        self,
-        messages: list[ProviderMessage],
-        *,
-        model: str,
-        temperature: float,
-        max_output_tokens: int,
-    ) -> ProviderResult:
-        system_parts: list[dict[str, str]] = [
-            {"text": message.content} for message in messages if message.role == "system"
-        ]
-        contents: list[dict[str, object]] = [
-            {
-                "role": "model" if message.role == "assistant" else "user",
-                "parts": [{"text": message.content}],
-            }
-            for message in messages
-            if message.role != "system"
-        ]
-        payload: dict[str, object] = {
-            "contents": contents,
-            "generationConfig": {
-                "temperature": temperature,
-                "maxOutputTokens": max_output_tokens,
-            },
-        }
-        if system_parts:
-            payload["systemInstruction"] = {"parts": system_parts}
-
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{quote(model, safe='')}:generateContent"
-        )
-        try:
-            async with httpx.AsyncClient(
-                timeout=self.timeout_seconds,
-                follow_redirects=False,
-                transport=self.transport,
-            ) as client:
-                response = await client.post(
-                    url,
-                    headers={"x-goog-api-key": self.api_key},
-                    json=payload,
-                )
-        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
-            raise ServiceError(
-                503,
-                "ai_provider_unavailable",
-                "The configured AI provider could not be reached.",
-            ) from exc
-        except httpx.TimeoutException as exc:
-            raise ServiceError(
-                504,
-                "ai_provider_timeout",
-                "The AI provider request timed out; the request was not retried.",
-            ) from exc
-        except httpx.RequestError as exc:
-            raise ServiceError(
-                502,
-                "ai_provider_transport_error",
-                "The AI provider request failed.",
-            ) from exc
-        return _gemini_result(response, model)
-
-
 def _provider_http_error(response: httpx.Response, provider: str) -> None:
     if response.is_success:
         return
@@ -370,8 +250,8 @@ def _token_count(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
-def _openai_result(response: httpx.Response, provider: str, model: str) -> ProviderResult:
-    _provider_http_error(response, provider)
+def _groq_result(response: httpx.Response, model: str) -> ProviderResult:
+    _provider_http_error(response, "groq")
     try:
         body: object = response.json()
     except ValueError as exc:
@@ -411,71 +291,10 @@ def _openai_result(response: httpx.Response, provider: str, model: str) -> Provi
     usage = usage_value if _is_json_object(usage_value) else {}
     return ProviderResult(
         content=content.strip(),
-        provider=provider,
+        provider="groq",
         model=model,
         input_tokens=_token_count(usage.get("prompt_tokens")),
         output_tokens=_token_count(usage.get("completion_tokens")),
-    )
-
-
-def _gemini_result(response: httpx.Response, model: str) -> ProviderResult:
-    _provider_http_error(response, "gemini")
-    try:
-        body: object = response.json()
-    except ValueError as exc:
-        raise ServiceError(
-            502,
-            "ai_provider_invalid_response",
-            "The AI provider returned an invalid response.",
-        ) from exc
-    if not _is_json_object(body):
-        raise ServiceError(
-            502,
-            "ai_provider_invalid_response",
-            "The AI provider response did not contain a message.",
-        )
-    candidates = body.get("candidates")
-    if not _is_json_array(candidates) or not candidates or not _is_json_object(candidates[0]):
-        raise ServiceError(
-            502,
-            "ai_provider_invalid_response",
-            "The AI provider response did not contain a message.",
-        )
-    content_value = candidates[0].get("content")
-    if not _is_json_object(content_value):
-        raise ServiceError(
-            502,
-            "ai_provider_invalid_response",
-            "The AI provider response did not contain a message.",
-        )
-    parts = content_value.get("parts")
-    if not _is_json_array(parts):
-        raise ServiceError(
-            502,
-            "ai_provider_invalid_response",
-            "The AI provider response did not contain a message.",
-        )
-    text_parts: list[str] = []
-    for part in parts:
-        if _is_json_object(part):
-            text = part.get("text")
-            if isinstance(text, str):
-                text_parts.append(text)
-    content = "\n".join(text_parts)
-    if not content.strip():
-        raise ServiceError(
-            502,
-            "ai_provider_invalid_response",
-            "The AI provider returned an empty or unsupported message.",
-        )
-    usage_value = body.get("usageMetadata")
-    usage = usage_value if _is_json_object(usage_value) else {}
-    return ProviderResult(
-        content=content.strip(),
-        provider="gemini",
-        model=model,
-        input_tokens=_token_count(usage.get("promptTokenCount")),
-        output_tokens=_token_count(usage.get("candidatesTokenCount")),
     )
 
 
@@ -485,40 +304,15 @@ def provider_configuration_status(settings: Settings) -> tuple[bool, list[str], 
         return False, ["LANTERN_AI_PROVIDER"], []
     missing: list[str] = []
     errors: list[str] = []
+    if provider != "groq":
+        errors.append("LANTERN_AI_PROVIDER must be set to groq.")
     if not settings.ai_model or not settings.ai_model.strip():
         missing.append("LANTERN_AI_MODEL")
-    if provider == "gemini" and (
-        settings.gemini_api_key is None or not settings.gemini_api_key.get_secret_value().strip()
-    ):
-        missing.append("LANTERN_GEMINI_API_KEY")
-    elif provider == "groq" and (
+    if provider == "groq" and (
         settings.groq_api_key is None or not settings.groq_api_key.get_secret_value().strip()
     ):
         missing.append("LANTERN_GROQ_API_KEY")
-    elif provider == "openai-compatible":
-        if not settings.openai_compatible_base_url:
-            missing.append("LANTERN_OPENAI_COMPATIBLE_BASE_URL")
-        elif not _is_valid_base_url(settings.openai_compatible_base_url):
-            errors.append("LANTERN_OPENAI_COMPATIBLE_BASE_URL must be a secure HTTP(S) URL.")
-        if (
-            settings.openai_compatible_api_key is None
-            or not settings.openai_compatible_api_key.get_secret_value().strip()
-        ):
-            missing.append("LANTERN_OPENAI_COMPATIBLE_API_KEY")
-    elif provider == "local":
-        if not settings.local_api_base_url:
-            missing.append("LANTERN_LOCAL_API_BASE_URL")
-        elif not _is_valid_base_url(settings.local_api_base_url, local_only=True):
-            errors.append("LANTERN_LOCAL_API_BASE_URL must use a loopback address.")
     return not missing and not errors, missing, errors
-
-
-def _is_valid_base_url(value: str, *, local_only: bool = False) -> bool:
-    try:
-        _validated_base_url(value, local_only=local_only)
-    except ServiceError:
-        return False
-    return True
 
 
 def create_provider(settings: Settings) -> ChatProvider:
@@ -532,34 +326,8 @@ def create_provider(settings: Settings) -> ChatProvider:
         )
     assert settings.ai_provider is not None
     assert settings.ai_model is not None
-    if settings.ai_provider == "gemini":
-        assert settings.gemini_api_key is not None
-        return GeminiProvider(
-            api_key=settings.gemini_api_key.get_secret_value(),
-            timeout_seconds=settings.ai_timeout_seconds,
-        )
-    if settings.ai_provider == "groq":
-        assert settings.groq_api_key is not None
-        return OpenAICompatibleProvider(
-            name="groq",
-            base_url="https://api.groq.com/openai/v1",
-            api_key=settings.groq_api_key.get_secret_value(),
-            timeout_seconds=settings.ai_timeout_seconds,
-        )
-    if settings.ai_provider == "openai-compatible":
-        assert settings.openai_compatible_base_url is not None
-        assert settings.openai_compatible_api_key is not None
-        return OpenAICompatibleProvider(
-            name="openai-compatible",
-            base_url=settings.openai_compatible_base_url,
-            api_key=settings.openai_compatible_api_key.get_secret_value(),
-            timeout_seconds=settings.ai_timeout_seconds,
-        )
-    assert settings.local_api_base_url is not None
-    return OpenAICompatibleProvider(
-        name="local",
-        base_url=settings.local_api_base_url,
-        api_key=None,
+    assert settings.groq_api_key is not None
+    return GroqProvider(
+        api_key=settings.groq_api_key.get_secret_value(),
         timeout_seconds=settings.ai_timeout_seconds,
-        local_only=True,
     )

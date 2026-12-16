@@ -1,8 +1,19 @@
-export interface LanternClientOptions {
+﻿export interface LanternClientOptions {
   baseUrl: string;
-  accessToken: string;
+  sessionId: string;
   timeoutMs?: number;
   fetcher?: typeof fetch;
+}
+
+export async function createAnonymousWorkspace(baseUrl: string, fetcher: typeof fetch = fetch): Promise<{ session_id: string; project_id: string }> {
+  const response = await fetcher(`${baseUrl.replace(/\/+$/, "")}/api/v1/anonymous/sessions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error(`Could not create a LANTERN workspace (${response.status}).`);
+  return await response.json() as { session_id: string; project_id: string };
 }
 
 export interface Conversation {
@@ -53,7 +64,7 @@ export interface AssistantGeneration {
 
 export interface KnowledgeItem {
   id: string;
-  owner_user_id: string;
+  owner_user_id: string | null;
   project_id: string;
   title: string;
   item_type: "webpage" | "selected_text" | "research" | "note" | "reference";
@@ -64,29 +75,6 @@ export interface KnowledgeItem {
   archived: boolean;
   created_at: string;
   updated_at: string;
-}
-
-export interface TavilyStatus {
-  configured: boolean;
-  search_depths: Array<"basic" | "advanced">;
-  message: string;
-}
-
-export interface TavilySource {
-  title: string;
-  url: string;
-  content: string;
-  score: number | null;
-  published_date: string | null;
-}
-
-export interface TavilySearchRead {
-  id: string;
-  query: string;
-  search_depth: "basic" | "advanced";
-  result_count: number;
-  results: TavilySource[];
-  created_at: string;
 }
 
 export class LanternSdkError extends Error {
@@ -101,7 +89,7 @@ export class LanternSdkError extends Error {
 
 export class LanternClient {
   readonly baseUrl: string;
-  readonly accessToken: string;
+  readonly sessionId: string;
   readonly timeoutMs: number;
   private readonly fetcher: typeof fetch;
 
@@ -115,7 +103,7 @@ export class LanternClient {
     }
     if (parsed.username || parsed.password) throw new Error("Credentials must not be in the URL.");
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
-    this.accessToken = options.accessToken;
+    this.sessionId = options.sessionId;
     this.timeoutMs = options.timeoutMs ?? 180_000;
     this.fetcher = options.fetcher ?? globalThis.fetch;
   }
@@ -127,7 +115,7 @@ export class LanternClient {
     const response = await this.fetcher(this.baseUrl + path, {
       ...init,
       headers: {
-        Authorization: `Bearer ${this.accessToken}`,
+        "X-LANTERN-Session-ID": this.sessionId,
         "Content-Type": "application/json",
         ...(init.headers ?? {}),
       },
@@ -152,8 +140,8 @@ export class LanternClient {
     return body as T;
   }
 
-  private projectPath(projectId: string, path: string): string {
-    return `/api/v1/user/projects/${encodeURIComponent(projectId)}${path}`;
+  private projectPath(_projectId: string, path: string): string {
+    return `/api/v1/anonymous${path}`;
   }
 
   async createConversation(projectId: string, title: string): Promise<Conversation> {
@@ -214,22 +202,6 @@ export class LanternClient {
         }),
       },
     );
-  }
-
-  async getResearchStatus(projectId: string): Promise<TavilyStatus> {
-    return this.request(this.projectPath(projectId, "/research/status"));
-  }
-
-  async search(
-    projectId: string,
-    query: string,
-    searchDepth: "basic" | "advanced" = "basic",
-    maxResults = 5,
-  ): Promise<TavilySearchRead> {
-    return this.request(this.projectPath(projectId, "/research/search"), {
-      method: "POST",
-      body: JSON.stringify({ query, search_depth: searchDepth, max_results: maxResults }),
-    });
   }
 
   async createKnowledgeItem(

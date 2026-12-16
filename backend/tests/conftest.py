@@ -28,10 +28,6 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient, None, None]
                 ]
             ),
         )
-        monkeypatch.setenv(
-            "LANTERN_OAUTH_REDIRECT_URIS",
-            json.dumps(["https://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org/"]),
-        )
         get_settings.cache_clear()
         engine = create_database_engine(f"sqlite:///{database_path.as_posix()}")
         Base.metadata.create_all(engine)

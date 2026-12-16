@@ -1,18 +1,11 @@
-import json
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
-from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
-from lantern.ai.service import assistant_service
+from lantern.anonymous import router as anonymous_router
 from lantern.api_keys import require_project_api_key
-from lantern.auth import (
-    CurrentUserDep,
-    auth_router,
-    require_owned_project,
-)
 from lantern.config import get_settings
 from lantern.conversations import conversation_service
 from lantern.db import get_session
@@ -20,11 +13,7 @@ from lantern.errors import ServiceError
 from lantern.evaluation.service import evaluation_service
 from lantern.integrations import integration_service
 from lantern.models import ProjectAPIKey
-from lantern.research import knowledge_service, research_service
 from lantern.schemas import (
-    AssistantGenerationRead,
-    AssistantGenerationRequest,
-    AssistantProviderStatus,
     ConversationCreate,
     ConversationMessageCreate,
     ConversationMessageRead,
@@ -40,9 +29,6 @@ from lantern.schemas import (
     EvaluationRunRead,
     EvaluationSummary,
     IntegrationEvaluationRead,
-    KnowledgeItemCreate,
-    KnowledgeItemRead,
-    KnowledgeItemUpdate,
     ModelRead,
     ModelRegistrationCreate,
     Page,
@@ -50,9 +36,6 @@ from lantern.schemas import (
     ProjectRead,
     ProjectUpdate,
     ScorerInfo,
-    TavilySearchRead,
-    TavilySearchRequest,
-    TavilyStatus,
     TestCaseCreate,
     TestCaseRead,
     TestCaseUpdate,
@@ -296,83 +279,54 @@ def get_integration_evaluation(
 
 
 conversations_router = APIRouter(prefix="/integrations/conversations", tags=["conversations"])
-user_conversations_router = APIRouter(
-    prefix="/user/projects/{project_id}/conversations",
-    tags=["user conversations"],
-)
-user_assistant_router = APIRouter(
-    prefix="/user/projects/{project_id}/assistant",
-    tags=["user assistant"],
-)
-user_research_router = APIRouter(
-    prefix="/user/projects/{project_id}/research",
-    tags=["user research"],
-)
-user_library_router = APIRouter(
-    prefix="/user/projects/{project_id}/library",
-    tags=["user library"],
-)
 
 
-@conversations_router.post("", response_model=ConversationRead, status_code=status.HTTP_201_CREATED)
-def create_conversation(
-    payload: ConversationCreate,
-    session: SessionDep,
-    api_key: ProjectAPIKeyDep,
-) -> ConversationRead:
+@conversations_router.post("", response_model=ConversationRead, status_code=201)
+def create_project_conversation(
+    payload: ConversationCreate, session: SessionDep, api_key: ProjectAPIKeyDep
+):
     return conversation_service.create(session, api_key.project_id, payload)
 
 
 @conversations_router.get("", response_model=Page[ConversationRead])
-def list_conversations(
-    session: SessionDep,
-    api_key: ProjectAPIKeyDep,
-    page: PageNumber = 1,
-    page_size: PageSize = 20,
-) -> dict:
+def list_project_conversations(
+    session: SessionDep, api_key: ProjectAPIKeyDep, page: PageNumber = 1, page_size: PageSize = 20
+):
     return conversation_service.list(session, api_key.project_id, page, page_size)
 
 
 @conversations_router.get("/{conversation_id}", response_model=ConversationRead)
-def get_conversation(
-    conversation_id: UUID,
-    session: SessionDep,
-    api_key: ProjectAPIKeyDep,
-) -> ConversationRead:
+def get_project_conversation(conversation_id: UUID, session: SessionDep, api_key: ProjectAPIKeyDep):
     return conversation_service.get(session, api_key.project_id, conversation_id)
 
 
 @conversations_router.patch("/{conversation_id}", response_model=ConversationRead)
-def update_conversation(
+def update_project_conversation(
     conversation_id: UUID,
     payload: ConversationUpdate,
     session: SessionDep,
     api_key: ProjectAPIKeyDep,
-) -> ConversationRead:
+):
     return conversation_service.update(session, api_key.project_id, conversation_id, payload)
 
 
-@conversations_router.delete("/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_conversation(
-    conversation_id: UUID,
-    session: SessionDep,
-    api_key: ProjectAPIKeyDep,
-) -> Response:
+@conversations_router.delete("/{conversation_id}", status_code=204)
+def delete_project_conversation(
+    conversation_id: UUID, session: SessionDep, api_key: ProjectAPIKeyDep
+):
     conversation_service.delete(session, api_key.project_id, conversation_id)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return Response(status_code=204)
 
 
 @conversations_router.post(
-    "/{conversation_id}/messages",
-    response_model=ConversationMessageRead,
-    status_code=status.HTTP_201_CREATED,
+    "/{conversation_id}/messages", response_model=ConversationMessageRead, status_code=201
 )
-def append_conversation_message(
+def append_project_conversation_message(
     conversation_id: UUID,
     payload: ConversationMessageCreate,
     session: SessionDep,
     api_key: ProjectAPIKeyDep,
-) -> ConversationMessageRead:
+):
     return conversation_service.append_user_message(
         session, api_key.project_id, conversation_id, payload
     )
@@ -381,359 +335,16 @@ def append_conversation_message(
 @conversations_router.get(
     "/{conversation_id}/messages", response_model=Page[ConversationMessageRead]
 )
-def list_conversation_messages(
+def list_project_conversation_messages(
     conversation_id: UUID,
     session: SessionDep,
     api_key: ProjectAPIKeyDep,
     page: PageNumber = 1,
     page_size: PageSize = 20,
-) -> dict:
+):
     return conversation_service.list_messages(
         session, api_key.project_id, conversation_id, page, page_size
     )
-
-
-@user_conversations_router.post(
-    "",
-    response_model=ConversationRead,
-    status_code=status.HTTP_201_CREATED,
-)
-def create_user_conversation(
-    project_id: UUID,
-    payload: ConversationCreate,
-    session: SessionDep,
-    user: CurrentUserDep,
-) -> ConversationRead:
-    require_owned_project(session, user.id, project_id)
-    return conversation_service.create(session, project_id, payload, owner_user_id=user.id)
-
-
-@user_conversations_router.get("", response_model=Page[ConversationRead])
-def list_user_conversations(
-    project_id: UUID,
-    session: SessionDep,
-    user: CurrentUserDep,
-    page: PageNumber = 1,
-    page_size: PageSize = 20,
-) -> dict:
-    require_owned_project(session, user.id, project_id)
-    return conversation_service.list(session, project_id, page, page_size, owner_user_id=user.id)
-
-
-@user_assistant_router.get("/capabilities", response_model=AssistantProviderStatus)
-def get_assistant_capabilities(
-    project_id: UUID,
-    session: SessionDep,
-    user: CurrentUserDep,
-) -> AssistantProviderStatus:
-    require_owned_project(session, user.id, project_id)
-    return assistant_service.provider_status()
-
-
-@user_assistant_router.get("/usage")
-def get_assistant_usage(
-    project_id: UUID,
-    session: SessionDep,
-    user: CurrentUserDep,
-) -> dict:
-    require_owned_project(session, user.id, project_id)
-    return assistant_service.usage_read(
-        session,
-        user_id=user.id,
-        project_id=project_id,
-    )
-
-
-@user_conversations_router.get("/{conversation_id}", response_model=ConversationRead)
-def get_user_conversation(
-    project_id: UUID,
-    conversation_id: UUID,
-    session: SessionDep,
-    user: CurrentUserDep,
-) -> ConversationRead:
-    require_owned_project(session, user.id, project_id)
-    return conversation_service.get(session, project_id, conversation_id, owner_user_id=user.id)
-
-
-@user_conversations_router.patch("/{conversation_id}", response_model=ConversationRead)
-def update_user_conversation(
-    project_id: UUID,
-    conversation_id: UUID,
-    payload: ConversationUpdate,
-    session: SessionDep,
-    user: CurrentUserDep,
-) -> ConversationRead:
-    require_owned_project(session, user.id, project_id)
-    return conversation_service.update(
-        session,
-        project_id,
-        conversation_id,
-        payload,
-        owner_user_id=user.id,
-    )
-
-
-@user_conversations_router.delete("/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_user_conversation(
-    project_id: UUID,
-    conversation_id: UUID,
-    session: SessionDep,
-    user: CurrentUserDep,
-) -> Response:
-    require_owned_project(session, user.id, project_id)
-    conversation_service.delete(session, project_id, conversation_id, owner_user_id=user.id)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-@user_conversations_router.post(
-    "/{conversation_id}/messages",
-    response_model=ConversationMessageRead,
-    status_code=status.HTTP_201_CREATED,
-)
-def append_user_conversation_message(
-    project_id: UUID,
-    conversation_id: UUID,
-    payload: ConversationMessageCreate,
-    session: SessionDep,
-    user: CurrentUserDep,
-) -> ConversationMessageRead:
-    require_owned_project(session, user.id, project_id)
-    return conversation_service.append_user_message(
-        session,
-        project_id,
-        conversation_id,
-        payload,
-        owner_user_id=user.id,
-    )
-
-
-@user_conversations_router.post(
-    "/{conversation_id}/generate",
-    response_model=AssistantGenerationRead,
-)
-async def generate_user_conversation_response(
-    project_id: UUID,
-    conversation_id: UUID,
-    payload: AssistantGenerationRequest,
-    session: SessionDep,
-    user: CurrentUserDep,
-) -> AssistantGenerationRead:
-    require_owned_project(session, user.id, project_id)
-    return await assistant_service.generate(
-        session,
-        project_id=project_id,
-        conversation_id=conversation_id,
-        owner_user_id=user.id,
-        request=payload,
-    )
-
-
-@user_conversations_router.post(
-    "/{conversation_id}/generate/stream",
-)
-async def stream_user_conversation_response(
-    project_id: UUID,
-    conversation_id: UUID,
-    payload: AssistantGenerationRequest,
-    session: SessionDep,
-    user: CurrentUserDep,
-) -> StreamingResponse:
-    require_owned_project(session, user.id, project_id)
-
-    async def event_stream():
-        try:
-            async for event in assistant_service.stream_generate(
-                session,
-                project_id=project_id,
-                conversation_id=conversation_id,
-                owner_user_id=user.id,
-                request=payload,
-            ):
-                yield event
-        except ServiceError as exc:
-            yield (
-                "data: "
-                + json.dumps(
-                    {
-                        "type": "error",
-                        "code": exc.code,
-                        "message": exc.message,
-                        "details": exc.details,
-                    },
-                    ensure_ascii=False,
-                )
-                + "\n\n"
-            )
-
-    return StreamingResponse(
-        event_stream(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-        },
-    )
-
-
-@user_conversations_router.get(
-    "/{conversation_id}/messages", response_model=Page[ConversationMessageRead]
-)
-def list_user_conversation_messages(
-    project_id: UUID,
-    conversation_id: UUID,
-    session: SessionDep,
-    user: CurrentUserDep,
-    page: PageNumber = 1,
-    page_size: PageSize = 20,
-) -> dict:
-    require_owned_project(session, user.id, project_id)
-    return conversation_service.list_messages(
-        session,
-        project_id,
-        conversation_id,
-        page,
-        page_size,
-        owner_user_id=user.id,
-    )
-
-
-@user_research_router.get("/status", response_model=TavilyStatus)
-def get_tavily_status(
-    project_id: UUID,
-    session: SessionDep,
-    user: CurrentUserDep,
-) -> TavilyStatus:
-    require_owned_project(session, user.id, project_id)
-    return TavilyStatus.model_validate(research_service.status())
-
-
-@user_research_router.post("/search", response_model=TavilySearchRead)
-async def search_research_sources(
-    project_id: UUID,
-    payload: TavilySearchRequest,
-    session: SessionDep,
-    user: CurrentUserDep,
-) -> TavilySearchRead:
-    require_owned_project(session, user.id, project_id)
-    result = await research_service.search(
-        session,
-        user_id=user.id,
-        project_id=project_id,
-        payload=payload,
-    )
-    return TavilySearchRead.model_validate(result)
-
-
-@user_research_router.get("/history", response_model=Page[TavilySearchRead])
-def get_research_history(
-    project_id: UUID,
-    session: SessionDep,
-    user: CurrentUserDep,
-    page: PageNumber = 1,
-    page_size: PageSize = 20,
-) -> dict:
-    require_owned_project(session, user.id, project_id)
-    return research_service.history(
-        session,
-        user_id=user.id,
-        project_id=project_id,
-        page=page,
-        page_size=page_size,
-    )
-
-
-@user_library_router.post("", response_model=KnowledgeItemRead, status_code=status.HTTP_201_CREATED)
-def create_library_item(
-    project_id: UUID,
-    payload: KnowledgeItemCreate,
-    session: SessionDep,
-    user: CurrentUserDep,
-) -> KnowledgeItemRead:
-    require_owned_project(session, user.id, project_id)
-    item = knowledge_service.create(
-        session,
-        user_id=user.id,
-        project_id=project_id,
-        payload=payload,
-    )
-    return KnowledgeItemRead.model_validate(item)
-
-
-@user_library_router.get("", response_model=Page[KnowledgeItemRead])
-def list_library_items(
-    project_id: UUID,
-    session: SessionDep,
-    user: CurrentUserDep,
-    page: PageNumber = 1,
-    page_size: PageSize = 20,
-    query: str | None = Query(default=None, max_length=500),
-    item_type: str | None = Query(default=None, max_length=40),
-    archived: bool = False,
-) -> dict:
-    require_owned_project(session, user.id, project_id)
-    return knowledge_service.list(
-        session,
-        user_id=user.id,
-        project_id=project_id,
-        page=page,
-        page_size=page_size,
-        query=query,
-        item_type=item_type,
-        archived=archived,
-    )
-
-
-@user_library_router.get("/{item_id}", response_model=KnowledgeItemRead)
-def get_library_item(
-    project_id: UUID,
-    item_id: UUID,
-    session: SessionDep,
-    user: CurrentUserDep,
-) -> KnowledgeItemRead:
-    require_owned_project(session, user.id, project_id)
-    item = knowledge_service.get(
-        session,
-        user_id=user.id,
-        project_id=project_id,
-        item_id=item_id,
-    )
-    return KnowledgeItemRead.model_validate(item)
-
-
-@user_library_router.patch("/{item_id}", response_model=KnowledgeItemRead)
-def update_library_item(
-    project_id: UUID,
-    item_id: UUID,
-    payload: KnowledgeItemUpdate,
-    session: SessionDep,
-    user: CurrentUserDep,
-) -> KnowledgeItemRead:
-    require_owned_project(session, user.id, project_id)
-    item = knowledge_service.update(
-        session,
-        user_id=user.id,
-        project_id=project_id,
-        item_id=item_id,
-        payload=payload,
-    )
-    return KnowledgeItemRead.model_validate(item)
-
-
-@user_library_router.delete("/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_library_item(
-    project_id: UUID,
-    item_id: UUID,
-    session: SessionDep,
-    user: CurrentUserDep,
-) -> Response:
-    require_owned_project(session, user.id, project_id)
-    knowledge_service.delete(
-        session,
-        user_id=user.id,
-        project_id=project_id,
-        item_id=item_id,
-    )
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 router.include_router(projects_router)
@@ -743,9 +354,5 @@ router.include_router(test_cases_router)
 router.include_router(evaluation_router)
 router.include_router(scorers_router)
 router.include_router(integration_router)
-router.include_router(auth_router)
 router.include_router(conversations_router)
-router.include_router(user_conversations_router)
-router.include_router(user_assistant_router)
-router.include_router(user_research_router)
-router.include_router(user_library_router)
+router.include_router(anonymous_router)

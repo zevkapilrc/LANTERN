@@ -445,44 +445,6 @@ class AssistantGenerationRead(BaseModel):
     usage: GenerationUsage
 
 
-class TavilySearchRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    query: str = Field(min_length=1, max_length=500)
-    search_depth: Literal["basic", "advanced"] = "basic"
-    max_results: int = Field(default=5, ge=1, le=20)
-
-    @field_validator("query")
-    @classmethod
-    def validate_query(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("query cannot be blank")
-        return value.strip()
-
-
-class TavilyStatus(BaseModel):
-    configured: bool
-    search_depths: list[Literal["basic", "advanced"]] = ["basic", "advanced"]
-    message: str
-
-
-class TavilySource(BaseModel):
-    title: str
-    url: str
-    content: str
-    score: float | None = None
-    published_date: str | None = None
-
-
-class TavilySearchRead(BaseModel):
-    id: UUID
-    query: str
-    search_depth: str
-    result_count: int
-    results: list[TavilySource]
-    created_at: datetime
-
-
 class KnowledgeItemCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -529,7 +491,7 @@ class KnowledgeItemUpdate(BaseModel):
 
 class KnowledgeItemRead(ORMModel):
     id: UUID
-    owner_user_id: UUID
+    owner_user_id: UUID | None
     project_id: UUID
     title: str
     item_type: str
@@ -550,44 +512,6 @@ class ErrorDetail(BaseModel):
 
 class ErrorResponse(BaseModel):
     error: ErrorDetail
-
-
-class AuthUserRead(BaseModel):
-    id: UUID
-    email: str
-    display_name: str
-
-
-class AuthTokenRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    grant_type: Literal["authorization_code", "refresh_token"]
-    client_id: str = Field(min_length=1, max_length=80)
-    code: str | None = Field(default=None, min_length=16, max_length=256)
-    redirect_uri: str | None = Field(default=None, min_length=1, max_length=512)
-    code_verifier: str | None = Field(default=None, min_length=43, max_length=128)
-    refresh_token: str | None = Field(default=None, min_length=16, max_length=256)
-
-    @model_validator(mode="after")
-    def validate_grant_fields(self) -> "AuthTokenRequest":
-        if self.grant_type == "authorization_code":
-            if not self.code or not self.redirect_uri or not self.code_verifier:
-                raise ValueError("authorization_code requires code, redirect_uri, and verifier")
-            if self.refresh_token is not None:
-                raise ValueError("refresh_token is not valid for authorization_code")
-        elif not self.refresh_token:
-            raise ValueError("refresh_token grant requires refresh_token")
-        elif any(value is not None for value in (self.code, self.redirect_uri, self.code_verifier)):
-            raise ValueError("authorization-code fields are not valid for refresh_token")
-        return self
-
-
-class AuthTokenRead(BaseModel):
-    access_token: str
-    refresh_token: str
-    token_type: Literal["Bearer"] = "Bearer"
-    expires_in: int
-    user: AuthUserRead
 
 
 ItemT = TypeVar("ItemT")

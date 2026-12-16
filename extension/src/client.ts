@@ -1,7 +1,7 @@
 export interface ExtensionSettings {
   apiBaseUrl: string;
   projectId: string;
-  apiKey: string;
+  sessionId: string;
   modelName: string;
   modelVersion: string;
 }
@@ -113,27 +113,6 @@ export interface ConversationMessage {
   updated_at: string;
 }
 
-export interface AuthUser {
-  id: string;
-  email: string;
-  display_name: string;
-}
-
-export interface AuthTokenResponse {
-  access_token: string;
-  refresh_token: string;
-  token_type: "Bearer";
-  expires_in: number;
-  user: AuthUser;
-}
-
-export interface OwnedProject {
-  id: string;
-  owner_id: string;
-  name: string;
-  description: string | null;
-}
-
 export interface Page<T> {
   items: T[];
   total: number;
@@ -192,64 +171,23 @@ export function apiUrl(baseUrl: string, path: string): string {
   return `${parsed.toString().replace(/\/+$/, "")}${path}`;
 }
 
-export async function exchangeAuthorizationCode(
-  baseUrl: string,
-  input: {
-    code: string;
-    codeVerifier: string;
-    redirectUri: string;
-  },
-  fetcher: typeof fetch = fetch,
-): Promise<AuthTokenResponse> {
-  const response = await ensureSuccess(
-    await fetcher(apiUrl(baseUrl, "/api/v1/auth/token"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        grant_type: "authorization_code",
-        client_id: "lantern-browser-extension",
-        code: input.code,
-        code_verifier: input.codeVerifier,
-        redirect_uri: input.redirectUri,
-      }),
-      signal: AbortSignal.timeout(10_000),
-    }),
-  );
-  return (await response.json()) as AuthTokenResponse;
+export async function createAnonymousWorkspace(baseUrl: string, fetcher: typeof fetch = fetch): Promise<{session_id: string; project_id: string}> {
+  const response = await ensureSuccess(await fetcher(apiUrl(baseUrl, "/api/v1/anonymous/sessions"), {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    signal: AbortSignal.timeout(10_000),
+  }));
+  return (await response.json()) as {session_id: string; project_id: string};
 }
 
-export async function refreshAuthorizationToken(
+export async function validateAnonymousWorkspace(
   baseUrl: string,
-  refreshToken: string,
+  sessionId: string,
   fetcher: typeof fetch = fetch,
-): Promise<AuthTokenResponse> {
-  const response = await ensureSuccess(
-    await fetcher(apiUrl(baseUrl, "/api/v1/auth/token"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        grant_type: "refresh_token",
-        client_id: "lantern-browser-extension",
-        refresh_token: refreshToken,
-      }),
-      signal: AbortSignal.timeout(10_000),
-    }),
-  );
-  return (await response.json()) as AuthTokenResponse;
-}
-
-export async function listOwnedProjects(
-  baseUrl: string,
-  accessToken: string,
-  fetcher: typeof fetch = fetch,
-): Promise<OwnedProject[]> {
-  const response = await ensureSuccess(
-    await fetcher(apiUrl(baseUrl, "/api/v1/auth/me/projects"), {
-      headers: { Authorization: `Bearer ${accessToken}` },
-      signal: AbortSignal.timeout(10_000),
-    }),
-  );
-  return (await response.json()) as OwnedProject[];
+): Promise<void> {
+  await ensureSuccess(await fetcher(apiUrl(baseUrl, "/api/v1/anonymous/assistant/capabilities"), {
+    headers: { "X-LANTERN-Session-ID": sessionId },
+    signal: AbortSignal.timeout(10_000),
+  }));
 }
 
 export async function checkBackend(
@@ -276,9 +214,7 @@ export async function submitEvaluationEvent(
   },
   fetcher: typeof fetch = fetch,
 ): Promise<EvaluationEventResponse> {
-  if (!settings.projectId.trim() || !settings.apiKey.trim()) {
-    throw new Error("Configure a project ID and project API key first.");
-  }
+  if (!settings.sessionId.trim() || !settings.projectId.trim()) throw new Error("LANTERN workspace is not ready.");
   const payload = {
     project_id: settings.projectId.trim(),
     source_type: "BROWSER_EXTENSION",
@@ -308,10 +244,10 @@ export async function submitEvaluationEvent(
     timestamp: new Date().toISOString(),
   };
   const response = await ensureSuccess(
-    await fetcher(apiUrl(settings.apiBaseUrl, "/api/v1/integrations/events"), {
+    await fetcher(apiUrl(settings.apiBaseUrl, "/api/v1/anonymous/events"), {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${settings.apiKey}`,
+        ...conversationHeaders(settings.sessionId),
         "Content-Type": "application/json",
       },
       body: JSON.stringify(payload),
@@ -330,10 +266,10 @@ export async function getEvaluation(
     await fetcher(
       apiUrl(
         settings.apiBaseUrl,
-        `/api/v1/integrations/evaluations/${encodeURIComponent(runId)}`,
+        `/api/v1/anonymous/evaluations/${encodeURIComponent(runId)}`,
       ),
       {
-        headers: { Authorization: `Bearer ${settings.apiKey}` },
+        headers: conversationHeaders(settings.sessionId),
         signal: AbortSignal.timeout(10_000),
       },
     ),
@@ -343,30 +279,30 @@ export async function getEvaluation(
 
 function conversationUrl(settings: ExtensionSettings, path: string): string {
   if (!settings.projectId.trim()) {
-    throw new Error("Configure an owned project ID first.");
+    throw new Error("LANTERN workspace is not ready.");
   }
   return apiUrl(
     settings.apiBaseUrl,
-    `/api/v1/user/projects/${encodeURIComponent(settings.projectId.trim())}/conversations${path}`,
+    `/api/v1/anonymous/conversations${path}`,
   );
 }
 
 export async function getAssistantCapabilities(
   settings: ExtensionSettings,
-  accessToken: string,
+  sessionId: string,
   fetcher: typeof fetch = fetch,
 ): Promise<AssistantProviderStatus> {
   if (!settings.projectId.trim()) {
-    throw new Error("Configure an owned project ID first.");
+    throw new Error("LANTERN workspace is not ready.");
   }
   const response = await ensureSuccess(
     await fetcher(
       apiUrl(
         settings.apiBaseUrl,
-        `/api/v1/user/projects/${encodeURIComponent(settings.projectId.trim())}/assistant/capabilities`,
+        `/api/v1/anonymous/assistant/capabilities`,
       ),
       {
-        headers: conversationHeaders(accessToken),
+        headers: conversationHeaders(sessionId),
         signal: AbortSignal.timeout(10_000),
       },
     ),
@@ -376,7 +312,7 @@ export async function getAssistantCapabilities(
 
 export async function generateConversationResponse(
   settings: ExtensionSettings,
-  accessToken: string,
+  sessionId: string,
   conversationId: string,
   input: {
     message: string;
@@ -394,7 +330,7 @@ export async function generateConversationResponse(
       ),
       {
         method: "POST",
-        headers: conversationHeaders(accessToken),
+        headers: conversationHeaders(sessionId),
         body: JSON.stringify({
           message: input.message,
           task_type: input.taskType,
@@ -426,7 +362,7 @@ export interface AssistantStreamCallbacks {
 
 export async function streamConversationResponse(
   settings: ExtensionSettings,
-  accessToken: string,
+  sessionId: string,
   conversationId: string,
   input: {
     message: string;
@@ -445,7 +381,7 @@ export async function streamConversationResponse(
     ),
     {
       method: "POST",
-      headers: conversationHeaders(accessToken),
+      headers: conversationHeaders(sessionId),
       body: JSON.stringify({
         message: input.message,
         task_type: input.taskType,
@@ -507,10 +443,10 @@ export async function streamConversationResponse(
   }
 }
 
-function conversationHeaders(accessToken: string): Record<string, string> {
-  if (!accessToken.trim()) throw new Error("Sign in to LANTERN first.");
+function conversationHeaders(sessionId: string): Record<string, string> {
+  if (!sessionId.trim()) throw new Error("LANTERN workspace is not ready.");
   return {
-    Authorization: `Bearer ${accessToken.trim()}`,
+    "X-LANTERN-Session-ID": sessionId.trim(),
     "Content-Type": "application/json",
   };
 }
@@ -527,7 +463,7 @@ function paginationQuery(page: number, pageSize: number): string {
 
 export async function listConversations(
   settings: ExtensionSettings,
-  accessToken: string,
+  sessionId: string,
   page = 1,
   pageSize = 50,
   fetcher: typeof fetch = fetch,
@@ -536,7 +472,7 @@ export async function listConversations(
     await fetcher(
       conversationUrl(settings, paginationQuery(page, pageSize)),
       {
-        headers: conversationHeaders(accessToken),
+        headers: conversationHeaders(sessionId),
         signal: AbortSignal.timeout(10_000),
       },
     ),
@@ -546,14 +482,14 @@ export async function listConversations(
 
 export async function createConversation(
   settings: ExtensionSettings,
-  accessToken: string,
+  sessionId: string,
   title: string,
   fetcher: typeof fetch = fetch,
 ): Promise<ConversationRecord> {
   const response = await ensureSuccess(
     await fetcher(conversationUrl(settings, ""), {
       method: "POST",
-      headers: conversationHeaders(accessToken),
+      headers: conversationHeaders(sessionId),
       body: JSON.stringify({ title }),
       signal: AbortSignal.timeout(10_000),
     }),
@@ -563,7 +499,7 @@ export async function createConversation(
 
 export async function listConversationMessages(
   settings: ExtensionSettings,
-  accessToken: string,
+  sessionId: string,
   conversationId: string,
   page = 1,
   pageSize = 100,
@@ -576,7 +512,7 @@ export async function listConversationMessages(
         `/${encodeURIComponent(conversationId)}/messages${paginationQuery(page, pageSize)}`,
       ),
       {
-        headers: conversationHeaders(accessToken),
+        headers: conversationHeaders(sessionId),
         signal: AbortSignal.timeout(10_000),
       },
     ),
@@ -586,7 +522,7 @@ export async function listConversationMessages(
 
 export async function appendConversationMessage(
   settings: ExtensionSettings,
-  accessToken: string,
+  sessionId: string,
   conversationId: string,
   content: string,
   fetcher: typeof fetch = fetch,
@@ -599,7 +535,7 @@ export async function appendConversationMessage(
       ),
       {
         method: "POST",
-        headers: conversationHeaders(accessToken),
+        headers: conversationHeaders(sessionId),
         body: JSON.stringify({ content }),
         signal: AbortSignal.timeout(10_000),
       },
@@ -610,7 +546,7 @@ export async function appendConversationMessage(
 
 export async function deleteConversation(
   settings: ExtensionSettings,
-  accessToken: string,
+  sessionId: string,
   conversationId: string,
   fetcher: typeof fetch = fetch,
 ): Promise<void> {
@@ -619,7 +555,7 @@ export async function deleteConversation(
       conversationUrl(settings, `/${encodeURIComponent(conversationId)}`),
       {
         method: "DELETE",
-        headers: conversationHeaders(accessToken),
+      headers: conversationHeaders(sessionId),
         signal: AbortSignal.timeout(10_000),
       },
     ),

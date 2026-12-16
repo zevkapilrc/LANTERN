@@ -29,6 +29,14 @@ from lantern.schemas import (
 logger = logging.getLogger(__name__)
 
 
+def _usage_owner(user_id: UUID | None, session_id: UUID | None):
+    return (
+        AIUsage.owner_session_id == session_id
+        if session_id is not None
+        else AIUsage.user_id == user_id
+    )
+
+
 class AssistantRateLimiter:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -217,11 +225,7 @@ class AssistantService:
     def provider_status(self) -> AssistantProviderStatus:
         settings = get_settings()
         configured, missing, errors = provider_configuration_status(settings)
-        streaming_supported = configured and settings.ai_provider in {
-            "groq",
-            "openai-compatible",
-            "local",
-        }
+        streaming_supported = configured and settings.ai_provider == "groq"
         return AssistantProviderStatus(
             configured=configured,
             provider=settings.ai_provider,
@@ -236,21 +240,23 @@ class AssistantService:
     def _usage_row(
         session: Session,
         *,
-        user_id: UUID,
+        user_id: UUID | None,
         project_id: UUID,
+        session_id: UUID | None = None,
     ) -> AIUsage:
         now = datetime.now(UTC)
         usage_date = now.date()
         usage_month = now.strftime("%Y-%m")
         row = session.scalar(
             select(AIUsage).where(
-                AIUsage.user_id == user_id,
+                _usage_owner(user_id, session_id),
                 AIUsage.usage_date == usage_date,
             )
         )
         if row is None:
             row = AIUsage(
                 user_id=user_id,
+                owner_session_id=session_id,
                 project_id=project_id,
                 usage_date=usage_date,
                 usage_month=usage_month,
@@ -263,8 +269,9 @@ class AssistantService:
         self,
         session: Session,
         *,
-        user_id: UUID,
+        user_id: UUID | None,
         project_id: UUID,
+        session_id: UUID | None = None,
     ) -> None:
         settings = get_settings()
         now = datetime.now(UTC)
@@ -274,11 +281,12 @@ class AssistantService:
             session,
             user_id=user_id,
             project_id=project_id,
+            session_id=session_id,
         )
         monthly_requests = int(
             session.scalar(
                 select(func.coalesce(func.sum(AIUsage.request_count), 0)).where(
-                    AIUsage.user_id == user_id,
+                    _usage_owner(user_id, session_id),
                     AIUsage.usage_month == usage_month,
                 )
             )
@@ -292,7 +300,7 @@ class AssistantService:
                         0,
                     )
                 ).where(
-                    AIUsage.user_id == user_id,
+                    _usage_owner(user_id, session_id),
                     AIUsage.usage_month == usage_month,
                 )
             )
@@ -324,15 +332,17 @@ class AssistantService:
         self,
         session: Session,
         *,
-        user_id: UUID,
+        user_id: UUID | None,
         project_id: UUID,
         input_tokens: int | None,
         output_tokens: int | None,
+        session_id: UUID | None = None,
     ) -> None:
         row = self._usage_row(
             session,
             user_id=user_id,
             project_id=project_id,
+            session_id=session_id,
         )
         row.request_count += 1
         row.input_tokens += max(0, input_tokens or 0)
@@ -343,8 +353,9 @@ class AssistantService:
         self,
         session: Session,
         *,
-        user_id: UUID,
+        user_id: UUID | None,
         project_id: UUID,
+        session_id: UUID | None = None,
     ) -> dict[str, object]:
         settings = get_settings()
         now = datetime.now(UTC)
@@ -353,11 +364,12 @@ class AssistantService:
             session,
             user_id=user_id,
             project_id=project_id,
+            session_id=session_id,
         )
         monthly_requests = int(
             session.scalar(
                 select(func.coalesce(func.sum(AIUsage.request_count), 0)).where(
-                    AIUsage.user_id == user_id,
+                    _usage_owner(user_id, session_id),
                     AIUsage.usage_month == usage_month,
                 )
             )
@@ -371,7 +383,7 @@ class AssistantService:
                         0,
                     )
                 ).where(
-                    AIUsage.user_id == user_id,
+                    _usage_owner(user_id, session_id),
                     AIUsage.usage_month == usage_month,
                 )
             )
@@ -385,7 +397,7 @@ class AssistantService:
                         0,
                     )
                 ).where(
-                    AIUsage.user_id == user_id,
+                    _usage_owner(user_id, session_id),
                     AIUsage.usage_month == usage_month,
                 )
             )
@@ -415,7 +427,8 @@ class AssistantService:
         *,
         project_id: UUID,
         conversation_id: UUID,
-        owner_user_id: UUID,
+        owner_user_id: UUID | None,
+        owner_session_id: UUID | None = None,
         request: AssistantGenerationRequest,
     ) -> AsyncIterator[str]:
         settings = get_settings()
@@ -425,12 +438,11 @@ class AssistantService:
             project_id,
             conversation_id,
             owner_user_id=owner_user_id,
+            owner_session_id=owner_session_id,
         )
-        _rate_limiter.check(owner_user_id)
+        _rate_limiter.check(owner_session_id or owner_user_id)
         self.check_usage(
-            session,
-            user_id=owner_user_id,
-            project_id=project_id,
+            session, user_id=owner_user_id, project_id=project_id, session_id=owner_session_id
         )
         system_instruction = f"{_SAFETY_INSTRUCTION} {_SYSTEM_INSTRUCTIONS[request.task_type]}"
         context, persisted_sources, persisted_notes, context_truncated = _prepare_context(
@@ -532,6 +544,7 @@ class AssistantService:
                 user_metadata,
                 assistant_metadata,
                 owner_user_id,
+                owner_session_id=owner_session_id,
             )
         except ServiceError:
             logger.warning(
@@ -545,6 +558,7 @@ class AssistantService:
             project_id=project_id,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
+            session_id=owner_session_id,
         )
         yield (
             "data: "
@@ -566,7 +580,8 @@ class AssistantService:
         *,
         project_id: UUID,
         conversation_id: UUID,
-        owner_user_id: UUID,
+        owner_user_id: UUID | None,
+        owner_session_id: UUID | None = None,
         request: AssistantGenerationRequest,
     ) -> AssistantGenerationRead:
         settings = get_settings()
@@ -576,12 +591,11 @@ class AssistantService:
             project_id,
             conversation_id,
             owner_user_id=owner_user_id,
+            owner_session_id=owner_session_id,
         )
-        _rate_limiter.check(owner_user_id)
+        _rate_limiter.check(owner_session_id or owner_user_id)
         self.check_usage(
-            session,
-            user_id=owner_user_id,
-            project_id=project_id,
+            session, user_id=owner_user_id, project_id=project_id, session_id=owner_session_id
         )
         system_instruction = f"{_SAFETY_INSTRUCTION} {_SYSTEM_INSTRUCTIONS[request.task_type]}"
         context, persisted_sources, persisted_notes, context_truncated = _prepare_context(
@@ -636,6 +650,7 @@ class AssistantService:
                 user_metadata,
                 assistant_metadata,
                 owner_user_id,
+                owner_session_id=owner_session_id,
             )
         except ServiceError:
             logger.warning(
@@ -649,6 +664,7 @@ class AssistantService:
             project_id=project_id,
             input_tokens=result.input_tokens,
             output_tokens=result.output_tokens,
+            session_id=owner_session_id,
         )
 
         return AssistantGenerationRead(

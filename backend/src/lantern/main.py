@@ -23,7 +23,7 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=settings.cors_origins,
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_headers=["Authorization", "Content-Type", "X-LANTERN-Session-ID"],
         allow_credentials=False,
     )
 
@@ -31,7 +31,6 @@ def create_app() -> FastAPI:
     async def service_error_handler(_: Request, exc: ServiceError) -> JSONResponse:
         return JSONResponse(
             status_code=exc.status_code,
-            headers={"WWW-Authenticate": "Bearer"} if exc.status_code == 401 else None,
             content={
                 "error": {
                     "code": exc.code,

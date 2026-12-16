@@ -1,5 +1,4 @@
 import asyncio
-from uuid import UUID
 
 import httpx
 import pytest
@@ -7,42 +6,25 @@ from fastapi.testclient import TestClient
 
 from lantern.ai import service as ai_service_module
 from lantern.ai.providers import (
-    OpenAICompatibleProvider,
+    GroqProvider,
     ProviderMessage,
     ProviderResult,
+    provider_configuration_status,
 )
-from lantern.auth import require_current_user
-from lantern.config import get_settings
-from lantern.db import get_session
+from lantern.config import Settings, get_settings
 from lantern.errors import ServiceError
-from lantern.models import Project, User
 
 
-def _create_owned_project(client: TestClient, email: str) -> tuple[User, str]:
-    project_response = client.post("/api/v1/projects", json={"name": f"project-{email}"})
-    assert project_response.status_code == 201
-    project_id = project_response.json()["id"]
-
-    dependency = client.app.dependency_overrides[get_session]
-    generator = dependency()
-    session = next(generator)
-    user = User(email=email, display_name=email.split("@")[0])
-    session.add(user)
-    session.flush()
-    project = session.get(Project, UUID(project_id))
-    assert project is not None
-    project.owner_id = user.id
-    session.commit()
-    client.app.dependency_overrides[require_current_user] = lambda: user
-    generator.close()
-    return user, project_id
+def _create_owned_project(client: TestClient, label: str) -> tuple[str, str]:
+    response = client.post("/api/v1/anonymous/sessions", json={})
+    assert response.status_code == 201
+    workspace = response.json()
+    client.headers.update({"X-LANTERN-Session-ID": workspace["session_id"]})
+    return workspace["session_id"], workspace["project_id"]
 
 
 def _create_conversation(client: TestClient, project_id: str) -> str:
-    response = client.post(
-        f"/api/v1/user/projects/{project_id}/conversations",
-        json={"title": "Assistant test"},
-    )
+    response = client.post("/api/v1/anonymous/conversations", json={"title": "Assistant test"})
     assert response.status_code == 201
     return response.json()["id"]
 
@@ -51,11 +33,7 @@ def _clear_ai_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in (
         "LANTERN_AI_PROVIDER",
         "LANTERN_AI_MODEL",
-        "LANTERN_GEMINI_API_KEY",
         "LANTERN_GROQ_API_KEY",
-        "LANTERN_OPENAI_COMPATIBLE_API_KEY",
-        "LANTERN_OPENAI_COMPATIBLE_BASE_URL",
-        "LANTERN_LOCAL_API_BASE_URL",
         "LANTERN_AI_CONTEXT_CHAR_LIMIT",
         "LANTERN_AI_RATE_LIMIT_ATTEMPTS",
         "LANTERN_AI_RATE_LIMIT_WINDOW_SECONDS",
@@ -65,6 +43,14 @@ def _clear_ai_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     get_settings.cache_clear()
 
 
+def test_only_groq_is_accepted_as_an_ai_provider() -> None:
+    configured, _missing, errors = provider_configuration_status(
+        Settings(ai_provider="other-provider", ai_model="model")
+    )
+    assert configured is False
+    assert errors == ["LANTERN_AI_PROVIDER must be set to groq."]
+
+
 def test_ai_capabilities_and_generation_are_honest_without_provider(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
@@ -72,7 +58,7 @@ def test_ai_capabilities_and_generation_are_honest_without_provider(
     _clear_ai_environment(monkeypatch)
     _, project_id = _create_owned_project(client, "no-provider@example.test")
     conversation_id = _create_conversation(client, project_id)
-    project_url = f"/api/v1/user/projects/{project_id}"
+    project_url = "/api/v1/anonymous"
 
     capabilities = client.get(f"{project_url}/assistant/capabilities")
     assert capabilities.status_code == 200
@@ -97,10 +83,9 @@ def test_generation_persists_owner_scoped_exchange_and_source_references(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _clear_ai_environment(monkeypatch)
-    monkeypatch.setenv("LANTERN_AI_PROVIDER", "openai-compatible")
+    monkeypatch.setenv("LANTERN_AI_PROVIDER", "groq")
     monkeypatch.setenv("LANTERN_AI_MODEL", "test-model")
-    monkeypatch.setenv("LANTERN_OPENAI_COMPATIBLE_BASE_URL", "https://api.example.test/v1")
-    monkeypatch.setenv("LANTERN_OPENAI_COMPATIBLE_API_KEY", "test-secret")
+    monkeypatch.setenv("LANTERN_GROQ_API_KEY", "test-secret")
     monkeypatch.setenv("LANTERN_AI_CONTEXT_CHAR_LIMIT", "1000")
     get_settings.cache_clear()
     _owner, project_id = _create_owned_project(client, "owner@example.test")
@@ -123,7 +108,7 @@ def test_generation_persists_owner_scoped_exchange_and_source_references(
             return ProviderResult("A source-grounded response [S1].", "test-provider", model, 11, 7)
 
     monkeypatch.setattr(ai_service_module, "create_provider", lambda _settings: TestProvider())
-    project_url = f"/api/v1/user/projects/{project_id}"
+    project_url = "/api/v1/anonymous"
     capabilities = client.get(f"{project_url}/assistant/capabilities")
     assert capabilities.status_code == 200
     assert capabilities.json()["configured"] is True
@@ -183,10 +168,10 @@ def test_generation_persists_owner_scoped_exchange_and_source_references(
     assert usage_page.json()["daily"]["input_tokens"] == 11
     assert usage_page.json()["daily"]["output_tokens"] == 7
 
-    other_user = User(id=UUID(int=2), email="other@example.test", display_name="Other")
-    client.app.dependency_overrides[require_current_user] = lambda: other_user
+    second_session, _ = _create_owned_project(client, "other-session")
     hidden = client.get(
         f"{project_url}/conversations/{conversation_id}/messages",
+        headers={"X-LANTERN-Session-ID": second_session},
     )
     assert hidden.status_code == 404
 
@@ -196,10 +181,9 @@ def test_provider_failure_does_not_save_a_success_shaped_exchange(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _clear_ai_environment(monkeypatch)
-    monkeypatch.setenv("LANTERN_AI_PROVIDER", "openai-compatible")
+    monkeypatch.setenv("LANTERN_AI_PROVIDER", "groq")
     monkeypatch.setenv("LANTERN_AI_MODEL", "test-model")
-    monkeypatch.setenv("LANTERN_OPENAI_COMPATIBLE_BASE_URL", "https://api.example.test/v1")
-    monkeypatch.setenv("LANTERN_OPENAI_COMPATIBLE_API_KEY", "test-secret")
+    monkeypatch.setenv("LANTERN_GROQ_API_KEY", "test-secret")
     get_settings.cache_clear()
     _owner, project_id = _create_owned_project(client, "provider-error@example.test")
     conversation_id = _create_conversation(client, project_id)
@@ -210,13 +194,13 @@ def test_provider_failure_does_not_save_a_success_shaped_exchange(
 
     monkeypatch.setattr(ai_service_module, "create_provider", lambda _settings: FailedProvider())
     response = client.post(
-        f"/api/v1/user/projects/{project_id}/conversations/{conversation_id}/generate",
+        f"/api/v1/anonymous/conversations/{conversation_id}/generate",
         json={"message": "Try a request."},
     )
     assert response.status_code == 502
     assert response.json()["error"]["code"] == "ai_provider_failed"
     messages = client.get(
-        f"/api/v1/user/projects/{project_id}/conversations/{conversation_id}/messages",
+        f"/api/v1/anonymous/conversations/{conversation_id}/messages",
     )
     assert messages.status_code == 200
     assert messages.json()["total"] == 0
@@ -227,10 +211,9 @@ def test_generation_rate_limit_blocks_additional_provider_calls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _clear_ai_environment(monkeypatch)
-    monkeypatch.setenv("LANTERN_AI_PROVIDER", "openai-compatible")
+    monkeypatch.setenv("LANTERN_AI_PROVIDER", "groq")
     monkeypatch.setenv("LANTERN_AI_MODEL", "test-model")
-    monkeypatch.setenv("LANTERN_OPENAI_COMPATIBLE_BASE_URL", "https://api.example.test/v1")
-    monkeypatch.setenv("LANTERN_OPENAI_COMPATIBLE_API_KEY", "test-secret")
+    monkeypatch.setenv("LANTERN_GROQ_API_KEY", "test-secret")
     monkeypatch.setenv("LANTERN_AI_RATE_LIMIT_ATTEMPTS", "1")
     get_settings.cache_clear()
     _owner, project_id = _create_owned_project(client, "rate-limited@example.test")
@@ -244,7 +227,7 @@ def test_generation_rate_limit_blocks_additional_provider_calls(
             return ProviderResult("A real provider response.", "test-provider", "test-model", 1, 1)
 
     monkeypatch.setattr(ai_service_module, "create_provider", lambda _settings: TestProvider())
-    url = f"/api/v1/user/projects/{project_id}/conversations/{conversation_id}/generate"
+    url = f"/api/v1/anonymous/conversations/{conversation_id}/generate"
     first = client.post(url, json={"message": "First request."})
     limited = client.post(url, json={"message": "Second request."})
 
@@ -258,7 +241,7 @@ def test_library_crud_is_owner_scoped_and_usage_is_persisted(
     client: TestClient,
 ) -> None:
     _owner, project_id = _create_owned_project(client, "library-owner@example.test")
-    project_url = f"/api/v1/user/projects/{project_id}"
+    project_url = "/api/v1/anonymous"
 
     created = client.post(
         f"{project_url}/library",
@@ -290,15 +273,11 @@ def test_library_crud_is_owner_scoped_and_usage_is_persisted(
     assert usage.status_code == 200
     assert usage.json()["daily"]["requests"] == 0
 
-    tavily = client.get(f"{project_url}/research/status")
-    assert tavily.status_code == 200
-    assert tavily.json()["configured"] is False
-    assert "not configured" in tavily.json()["message"]
 
-
-def test_openai_compatible_provider_sends_server_key_and_reports_real_usage() -> None:
+def test_groq_provider_sends_server_key_and_reports_real_usage() -> None:
     async def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/v1/chat/completions"
+        assert request.url.host == "api.groq.com"
+        assert request.url.path == "/openai/v1/chat/completions"
         assert request.headers["authorization"] == "Bearer server-only-key"
         assert "server-only-key" not in str(request.url)
         return httpx.Response(
@@ -309,9 +288,7 @@ def test_openai_compatible_provider_sends_server_key_and_reports_real_usage() ->
             },
         )
 
-    provider = OpenAICompatibleProvider(
-        name="test",
-        base_url="https://api.example.test/v1",
+    provider = GroqProvider(
         api_key="server-only-key",
         timeout_seconds=5,
         transport=httpx.MockTransport(handler),
@@ -327,24 +304,3 @@ def test_openai_compatible_provider_sends_server_key_and_reports_real_usage() ->
     assert result.content == "Actual provider response."
     assert result.input_tokens == 23
     assert result.output_tokens == 8
-
-
-def test_provider_rejects_remote_http_and_local_non_loopback_urls() -> None:
-    with pytest.raises(ServiceError) as remote_error:
-        OpenAICompatibleProvider(
-            name="test",
-            base_url="http://api.example.test/v1",
-            api_key="test-key",
-            timeout_seconds=5,
-        )
-    assert remote_error.value.code == "ai_provider_misconfigured"
-
-    with pytest.raises(ServiceError) as local_error:
-        OpenAICompatibleProvider(
-            name="local",
-            base_url="https://remote.example.test/v1",
-            api_key=None,
-            timeout_seconds=5,
-            local_only=True,
-        )
-    assert local_error.value.code == "ai_provider_misconfigured"
